@@ -1,0 +1,15 @@
+{
+  "name": "linkedin-content-marketplace",
+  "owner": {
+    "name": "Muhammad Moiz"
+  },
+  "description": "The linkedin-content plugin for Claude Cowork, kept up to date from here.",
+  "plugins": [
+    {
+      "name": "linkedin-content",
+      "source": "./",
+      "version": "1.8.0",
+      "description": "Plan and write one author's LinkedIn posts in Claude Cowork: a week plan from his Radar digest, three choices at every step on a page beside the chat, a separate critic and fact checker with the source's own words on every claim, Granola for his stories, and nothing ever posted for him."
+    }
+  ]
+}

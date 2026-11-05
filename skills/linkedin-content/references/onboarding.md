@@ -1,0 +1,55 @@
+# Onboarding: what only he can give
+
+"Set me up", "what do you still need from me", or the first time he asks for anything in a folder where `ready` is false. Target: under 15 minutes of his time, one question at a time, every one skippable.
+
+## 0. The folders, first
+
+Setup starts with where things live, before any question about him.
+
+1. **His LinkedIn folder** (rules, facts, weeks, posts, and `settings.md`). If Cowork is pointed at a folder with `LINKEDIN.md`, that is it: say its name in one line. If not, ask once: "Where is your LinkedIn folder? It is the one with LINKEDIN.md in it, from the ZIP I sent." Then ask for access to that one folder with the host's folder tool when it has one (Cowork asks him to pick it); otherwise tell him: in Claude, a new chat, "Project or folder", "New project", name it LinkedIn, "Use a folder", pick it. A folder without `LINKEDIN.md` is not his LinkedIn folder: say so; never create one.
+2. **Reference folders** (what to read before planning and writing). Run `python3 <skill>/scripts/settings.py <LinkedIn folder>`: it lists the folders read today (until he names others: `guidance/` and `guidance/granola/`). Ask: "Which other folders should I read before I plan and write? Name each one and what it holds, or say none." For each he names: ask for access to it the same way, then `settings.py <folder> --add <path> --note "<what it holds, his words>"`. A folder inside his LinkedIn folder needs no access request; one elsewhere does, and is read only after he grants it. "None" writes the file as it is (`settings.py <folder> --remove` nothing; run `--granola unknown` to create it).
+3. **Granola.** Ask: "Connect Granola, so I can find stories and coaching notes in your meetings? In Claude: Customize, Connectors, Granola, Connect." When he says done, call one Granola tool (list his recent meetings) to see it answer; only then `settings.py <folder> --granola connected`. He says no: `--granola no`. It does not answer: say so, keep `unknown`, carry on.
+
+Later, any time: "add my <name> folder", "stop reading <folder>", "connect Granola" run the same steps.
+
+## 1. Read where he stands
+
+Run `python3 <skill>/scripts/onboarding_status.py <LinkedIn folder>`. It reads his files and lists each thing the skill needs from him with its status (`done`, `missing`, `ask`), one line on where it stands, the question, and the file his answer goes in. Never ask for something it marks `done`, and never ask for what his files already answer.
+
+## 2. Show it as one page
+
+Write `onboarding/setup.html` (`references/pick-page.md`, a `form` with `show_progress`, no rail), titled "What I still need from you", sub "About 15 minutes. Fill in what you can and press Send; an empty box is skipped." One field per item, "needed first" items first: `done` for what is on file; `text` for the headline; `long` for a story, the offers and the people who said yes; a `choice` per fact to confirm ("Yes, as written", "No, drop it"); and the files (photo, Radar digest, Granola notes) as a line saying where to save each: `done` when the file is there, `todo` when it is not. `send` "Send my answers", `later` "set me up later". Publish it beside the chat like every page.
+
+## 3. What he sends, then what he left
+
+His Send arrives as one message, one line per filled field. Write each answer (below), then check the files he was asked to save. For anything still missing, ask one question at a time in the chat, each with "Skip" and "Later", and only if he did not press Later.
+
+Write each answer at once, in his words, with the date and "onboarding" as where he said it:
+
+| Item | Where it goes |
+|---|---|
+| headline | `brand.md`, after `- Headline:` |
+| photo | `brand/photo.jpg` (he saves it) |
+| radar | `radar/` (he runs or copies it) |
+| unconfirmed facts | `facts.md`: a yes moves the row up into its section with his answer as the source; a no strikes it through with the date; a correction replaces it |
+| stories | `facts.md`, Turning points: when, where, what happened, what he did; never fill a gap he left |
+| people | `people.json`: name, org, role, consent true, who said yes, when, where |
+| offers | `facts.md`, a section "Offers": what a reader can ask for, available now or not, price never |
+| coaching notes | `guidance/granola/`, one file per session, date first; or nothing to save when Granola is connected |
+| folders, Granola | `settings.md`, through `scripts/settings.py` only |
+
+Also write every answer to `journal.md` (`references/learn.md`, form). An answer never changes `rules.md`; a rule he states goes to stage C as a proposal.
+
+Unconfirmed facts go one row at a time: the claim, where it appeared, and the question from the table. Three options: "Yes, as written", "No, drop it", "Something else".
+
+## 4. Close
+
+Run the script again, write the page again under a new name (`setup-2.html`), and say in two lines what is now on file and what is left. If `ready` is true: "You are set up. Say plan next week when you want the week." If a needed item is still missing, say which, and that planning will work but the posts will lack it.
+
+## The Sunday plan
+
+Last question, optional: "Shall the week be ready for you on Sunday evening?" If yes, tell him the clicks once: in the LinkedIn project, Scheduled, Add, every Sunday at 18:00, "Plan next week; stop at the direction page". Cowork then prepares the direction while he is away, and he only picks.
+
+## When a post needs a skipped item
+
+Ask that one question at the step that needs it (a missing headline when the first preview is drawn, a missing offer when a close is written), once per session. Never block a post on a "makes posts better" item.

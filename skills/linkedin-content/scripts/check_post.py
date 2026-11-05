@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""The final gate on a post folder, run before any visual is drawn.
+
+Usage: python3 check_post.py <post dir> --folder <LinkedIn folder>
+
+Reads <post dir>/post.txt, first-comment.txt and, if present, facts-used.md, plus the folder's
+people.json, facts.md and rules.md. Prints one line per finding:
+  fail <code>: <detail>   blocks the package (exit 1)
+  warn <code>: <detail>   reported in the delivery block (exit 0)
+and "checks: all pass" when there is nothing to report.
+
+Also reads <post dir>/reviews/: critique-<n>.md and fact-check.json, written by the critic and the
+fact checker (references/agents/), so nothing reaches him as "checked" without the record of who checked it.
+
+Codes: no-at-sign, named-person, source-without-first-comment, ai-words, no-critique, no-fact-check,
+       claim-unproven (fail); hook-over-fold, offer-invented, length, review-same-session,
+       fact-check-stale (warn).
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+AI_WORDS = [
+    "actually", "quietly", "sharpens", "seamless", "delve", "utilise", "utilize", "foster", "robust",
+    "elevate", "unlock", "game changer", "game-changer", "move the needle", "baked in", "most people",
+    "the real problem",
+]
+AI_PATTERNS = [
+    (r"\bstop \w+(?: \w+)?, start \w+", "stop X, start Y"),
+    (r"\bnot (?:just |only )?[^.\n]{2,40}?, (?:but|it's|it is) ", "not X but Y"),
+    (r"\b\w+ beats \w+\b", "X beats Y"),
+    (r"\bleverag(?:e|es|ing)\b", "leverage as a verb"),
+    (r"[①-⑳]", "circled digits"),
+]
+OFFER_WORDS = re.compile(r"\b(white paper|one-pager|one page version|checklist|cheat ?sheet|scorecard|template|playbook)\b", re.IGNORECASE)
+SOURCE_NAMES = re.compile(
+    r"\b(Bain|McKinsey|Gartner|EY|BCG|KPMG|Deloitte|Accenture|Forrester|IDC|SAP)\b[^.\n]{0,80}?\b\d[\d.,]*\s?(%|percent|million|billion|M|bn|B)(?!\w)"
+)
+NAME = re.compile(r"\b([A-Z][a-z]+(?:-[A-Z][a-z]+)?) ([A-Z][a-z]+(?:-[A-Z][a-z]+)?)\b")
+NOT_NAMES = {"SAP", "Business", "Planning", "Sprint", "Partner", "Summit", "Technology", "Report", "Your", "Monday"}
+URL = re.compile(r"https?://\S+")
+
+
+def load_people(folder: Path) -> tuple[dict[str, bool], set[str]]:
+    consent: dict[str, bool] = {}
+    allowed: set[str] = set()
+    pj = folder / "people.json"
+    if pj.exists():
+        for p in json.loads(pj.read_text()).get("people", []):
+            consent[p["name"]] = bool(p.get("consent"))
+    facts = folder / "facts.md"
+    if facts.exists():
+        text = facts.read_text()
+        m = re.search(r"## Names he allows(.*?)(?:\n## |\Z)", text, re.DOTALL)
+        if m:
+            allowed.update(f"{a} {b}" for a, b in NAME.findall(m.group(1)))
+    return consent, allowed
+
+
+def quoted_nearby(text: str, name: str) -> bool:
+    i = text.find(name)
+    window = text[max(0, i - 120): i + len(name) + 120]
+    return '"' in window or "said" in window or "says" in window or "called" in window or "keynote" in window
+
+
+def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
+    fails: list[str] = []
+    warns: list[str] = []
+    post = (post_dir / "post.txt").read_text()
+    comment_path = post_dir / "first-comment.txt"
+    comment = comment_path.read_text() if comment_path.exists() else ""
+    facts_used = (post_dir / "facts-used.md").read_text() if (post_dir / "facts-used.md").exists() else ""
+    consent, allowed = load_people(folder)
+
+    if "@" in post:
+        fails.append("fail no-at-sign: a pasted @ never becomes a tag; write the plain name and list the tag in notes.md")
+
+    lower = post.lower()
+    for w in AI_WORDS:
+        if re.search(rf"\b{re.escape(w)}\b", lower):
+            fails.append(f"fail ai-words: '{w}' (rules.md R109)")
+    for pat, label in AI_PATTERNS:
+        if re.search(pat, post, re.IGNORECASE):
+            fails.append(f"fail ai-words: {label} (rules.md R109)")
+
+    comment_has_url = bool(URL.search(comment))
+    for a, b in NAME.findall(post):
+        if a in NOT_NAMES or b in NOT_NAMES:
+            continue
+        name = f"{a} {b}"
+        if name in allowed or consent.get(name) is True:
+            continue
+        listed = name in consent
+        near_sap = re.search(rf"{re.escape(name)}[^.\n]{{0,60}}\b(SAP|partner|CEO|CFO|board)\b", post)
+        if listed or near_sap:
+            if comment_has_url and quoted_nearby(post, name):
+                continue
+            fails.append(
+                    f"fail named-person: '{name}' has no consent in people.json and is not a credited public quote "
+                    "with a link in the first comment (rules.md R23)"
+                )
+
+    for m in SOURCE_NAMES.finditer(post):
+        src = m.group(1)
+        if src.lower() not in comment.lower() or not comment_has_url:
+            fails.append(f"fail source-without-first-comment: '{src}' is cited with a number but first-comment.txt has no {src} link (R11)")
+            break
+
+    first_break = post.find("\n\n")
+    if first_break == -1 or first_break > 210:
+        warns.append("warn hook-over-fold: the first paragraph runs past 210 characters; a phone shows about three lines before 'more'")
+
+    for m in OFFER_WORDS.finditer(post):
+        word = m.group(1).lower()
+        facts_text = (folder / "facts.md").read_text().lower() if (folder / "facts.md").exists() else ""
+        if word.replace(" ", "") not in facts_text.replace(" ", "") and word not in facts_used.lower():
+            warns.append(f"warn offer-invented: '{m.group(1)}' is offered but facts.md lists no such resource")
+            break
+
+    stamp = re.compile(r'<meta name="rendered-by" content="render.py ([0-9a-f]{16})">')
+    for html in sorted(post_dir.glob("*/slide-*.html")):
+        page = html.read_text()
+        m = stamp.search(page)
+        if not m:
+            continue  # rendered before stamps existed
+        import hashlib
+        if hashlib.sha256(stamp.sub("", page).encode()).hexdigest()[:16] != m.group(1):
+            fails.append(f"fail visual-hand-edited: {html.parent.name}/{html.name} was changed after render.py made it; change the spec "
+                         "(accent_only, title, items) and render again, so the visual checks run on what he posts")
+
+    fails_r, warns_r = check_reviews(post_dir, post)
+    fails += fails_r
+    warns += warns_r
+
+    n = len(post)
+    if n < 900 or n > 2200:
+        warns.append(f"warn length: {n} characters; his published posts run 1,300 to 1,900 (an observation, not a cap)")
+
+    return fails, warns
+
+
+OK_VERDICTS = ("found", "own file", "ask him")
+
+
+def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
+    """Who checked the post: a critique file and the fact check, each by a separate agent or a separate pass."""
+    fails: list[str] = []
+    warns: list[str] = []
+    rv = post_dir / "reviews"
+    critiques = sorted(rv.glob("critique-*.md")) if rv.is_dir() else []
+    if not critiques:
+        fails.append("fail no-critique: reviews/critique-<n>.md is missing; the critic must score the text before he sees it (references/critique.md)")
+    for c in critiques:
+        head = c.read_text()[:400]
+        if "kind: separate agent" not in head:
+            warns.append(f"warn review-same-session: {c.name} was not written by a separate agent; say so in the delivery block")
+    fc = rv / "fact-check.json"
+    if not fc.exists():
+        fails.append("fail no-fact-check: reviews/fact-check.json is missing; the fact checker opens every source first (references/writing.md)")
+        return fails, warns
+    data = json.loads(fc.read_text())
+    # the fact checker also checks the image text and the first comment (Cowork test, 4 Nov 2026: nine image claims
+    # were reported stale because only the caption was searched)
+    def strings(x):
+        if isinstance(x, str):
+            yield x
+        elif isinstance(x, dict):
+            for v in x.values():
+                yield from strings(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from strings(v)
+    texts = [post]
+    if (post_dir / "first-comment.txt").exists():
+        texts.append((post_dir / "first-comment.txt").read_text())
+    for spec in post_dir.glob("visual*.json"):
+        try:
+            texts.extend(strings(json.loads(spec.read_text())))
+        except ValueError:
+            continue
+    norm = lambda s: re.sub(r"\s+", " ", s.replace("’", "'")).strip().lower()
+    haystack = norm("\n".join(texts))
+    if data.get("kind") != "separate agent":
+        warns.append("warn review-same-session: the fact check was not done by a separate agent; say so in the delivery block")
+    for cl in data.get("claims", []):
+        text, verdict = cl.get("text", ""), cl.get("verdict", "")
+        if text and norm(text) not in haystack and not all(norm(p) in haystack for p in re.split(r"\s*[|/:]\s*", text) if p.strip()):
+            warns.append(f"warn fact-check-stale: '{text[:50]}' is no longer in the post; run the fact check again on the new text")
+            continue
+        if verdict not in OK_VERDICTS:
+            fails.append(f"fail claim-unproven: '{text[:50]}' is '{verdict}' in its source; cut it, rewrite it to what the source says, or ask him")
+        elif verdict != "ask him" and not cl.get("quote"):
+            fails.append(f"fail claim-unproven: '{text[:50]}' has no quote copied from its source")
+    return fails, warns
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("post_dir", type=Path)
+    ap.add_argument("--folder", type=Path, required=True)
+    args = ap.parse_args()
+    if not (args.post_dir / "post.txt").exists():
+        print(f"fail missing: {args.post_dir / 'post.txt'}")
+        return 1
+    fails, warns = check(args.post_dir, args.folder)
+    for line in fails + warns:
+        print(line)
+    if fails:
+        return 1
+    if not warns:
+        print("checks: all pass")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,145 @@
+/* Browser-only layer. Every resting style is also inlined by pick_page.py, so a preview that drops this block still shows the page in full. Light only. Fonts come from fonts.css, embedded above this block. */
+:root{color-scheme:light}
+input,textarea,select,button{color:#1B1F27}
+::selection{background:#D6E4EE;color:#1B1F27}
+:focus-visible{outline:2px solid #1F5F8B;outline-offset:3px;border-radius:8px}
+.h1{text-wrap:balance}
+.sub{text-wrap:pretty}
+.table td,.card-p{font-variant-numeric:tabular-nums}
+/* states carry !important because every resting style is inlined on the element */
+/* option cards: the fact strip goes side by side once the sheet has room (the Cowork Browser pane is a side panel) */
+@container (min-width: 760px){
+  .card-facts{grid-template-columns:repeat(var(--n,3),minmax(0,1fr)) !important}
+  .card-fact-next{border-top:0 !important;border-left:1px solid #D8DDE3}
+}
+.go{transition:background-color 150ms ease-out,color 150ms ease-out,transform 120ms ease-out}
+.go:hover{background:#1B1F27 !important;color:#FFFFFF !important;border-color:#1B1F27 !important}
+.go-rec:hover{background:#174B6E !important;border-color:#174B6E !important}
+.go:active{transform:translateY(1px)}
+.go.copied{background:#1F5F8B !important;border-color:#1F5F8B !important;color:#FFFFFF !important}
+.go:focus-visible{outline:2px solid #1F5F8B;outline-offset:3px}
+.again{transition:background-color 150ms ease-out,color 150ms ease-out,transform 120ms ease-out}
+.again:hover{background:#1B1F27 !important;color:#FFFFFF !important}
+.again:active{transform:translateY(1px)}
+.again.copied{background:#1F5F8B !important;border-color:#1F5F8B !important;color:#FFFFFF !important}
+.again:focus-visible{outline:2px solid #1F5F8B;outline-offset:3px}
+.track{scrollbar-width:none}
+.track::-webkit-scrollbar{display:none}
+.track:focus-visible{outline:2px solid #1F5F8B;outline-offset:4px;border-radius:12px}
+.arw{transition:background-color 150ms ease-out,color 150ms ease-out,opacity 150ms ease-out}
+.arw:hover:not(:disabled){background:#1F5F8B !important;color:#FFFFFF !important;border-color:#1F5F8B !important}
+.arw:disabled{opacity:0.35;cursor:default !important;box-shadow:none !important}
+.arw:focus-visible{outline:2px solid #1F5F8B;outline-offset:3px}
+.pdot{transition:width 180ms ease-out,background-color 180ms ease-out}
+.pdot.on{width:26px !important;border-radius:999px !important;background:#1F5F8B !important}
+/* a wide sheet holds the post or image and what it is side by side; the post on the left, as he will see it */
+@container (min-width: 700px){
+  /* a visual fills the card's height, never cropped; what it is sits in a bar on the right */
+  .split-img{flex-wrap:nowrap !important;height:100%}
+  .split-img .split-info{flex:0 0 320px !important}
+  .split-img .split-media{max-width:none !important}
+  .split-img .split-media{min-height:0;display:flex;justify-content:center;align-items:flex-start}
+  .split-img .card-img{max-height:100% !important;max-width:100%;object-fit:contain}
+  .split-img .split-info{min-height:0;overflow:auto;padding-right:4px}
+}
+.rd-sum::-webkit-details-marker{display:none}
+.rd-sum:hover .rd-title{color:#1F5F8B !important}
+.rd[open]>.rd-sum .rd-num{background:#1F5F8B !important;color:#FFFFFF !important}
+.seg,.ptab{transition:color 150ms ease-out,background-color 150ms ease-out}
+.seg:hover,.ptab:hover{color:#1B1F27 !important}
+.lc-pop:hover{background:#1F5F8B !important}
+.lc-copy:disabled{opacity:0.45;cursor:default !important}
+.lc-all:focus,.lc-item textarea:focus{outline:2px solid #1F5F8B;outline-offset:1px;border-color:#1F5F8B !important}
+.rf-text::selection,.li-text::selection{background:#FFE7B8}
+.li-sum::-webkit-details-marker,.rail-noted-sum::-webkit-details-marker{display:none}
+.li-details[open]>.li-sum{display:none !important}
+.li-sum:hover .li-more{color:#0A66C2 !important;text-decoration:underline}
+.tab{transition:color 150ms ease-out,background-color 150ms ease-out}
+.tab:hover{color:#1B1F27 !important}
+.rail-noted-sum:hover{color:#1F5F8B !important}
+.link:hover{color:#174B6E !important}
+.copy-btn{transition:background-color 150ms ease-out}
+.copy-btn:hover{background:#174B6E !important;border-color:#174B6E !important}
+.copy-btn.copied{background:#1B1F27 !important;border-color:#1B1F27 !important}
+.copy-btn:focus-visible,.tab:focus-visible{outline:2px solid #1F5F8B;outline-offset:3px}
+.card-hook{text-wrap:balance}
+.card-text,.card-p,.card-why{text-wrap:pretty}
+a.rail-item,a.tile{transition:transform 160ms cubic-bezier(0.16,1,0.3,1),box-shadow 160ms ease-out}
+a.rail-item:hover,a.tile:hover{transform:translateX(4px);box-shadow:0 6px 18px rgba(27,31,39,0.10)}
+a.tile:focus-visible,a.rail-item:focus-visible{outline:2px solid #1F5F8B;outline-offset:2px}
+.rail-item:focus-visible{outline:2px solid #1F5F8B;outline-offset:2px}
+@media (max-width:640px){
+  /* on a phone: the current step, the next one, and a count */
+  .stages{margin:0 16px 12px !important;align-items:center}
+  .stage:not(.stage-now):not(.stage-next){display:none !important}
+  .stage-now{margin-left:0 !important;padding-left:14px !important;border-radius:10px 0 0 10px !important;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 50%,calc(100% - 14px) 100%,0 100%) !important}
+  .stage-count{display:block !important;flex:0 0 auto;margin-left:10px;font-size:13px;color:#4A5160;white-space:nowrap}
+}
+@media (max-width:900px){
+  /* too narrow to fit one window: the page scrolls as a normal page */
+  .page{display:block !important;max-width:800px !important;height:auto !important}
+  .sheet{overflow:visible !important;flex:none !important}
+  .fill,.car,.track,.fmt,.fpanel,.pk,.tablewrap,.rf,.rf-scroll,.rf-pane,.split-img{flex:none !important}
+  .rf-scroll,.rf-pane{overflow:visible !important}
+  .rf,.pk{flex-wrap:wrap !important}
+  .rf-side{flex:1 1 100% !important}
+  .tablewrap{overflow:visible !important}
+  .card,.pk-col{overflow:visible !important}
+  .rail{max-height:none !important;overflow:visible !important}
+  .card-img{max-height:none !important}
+  .rail{position:static !important;flex-direction:row !important;flex-wrap:wrap;gap:4px !important;padding:0 0 12px !important;margin-top:0 !important;background:transparent !important;box-shadow:none !important;border-radius:0 !important}
+  .rail-title{flex-basis:100%;padding:0 0 4px !important}
+  .rail-item{padding:6px 10px !important}
+  .rail-again{flex-basis:100%;border-top:0 !important;padding:8px 0 0 !important}
+}
+.notes-sum::-webkit-details-marker{display:none}
+.notes-sum:hover{color:#1F5F8B !important}
+.notes-chev svg{transition:transform 180ms ease-out}
+.notes-box[open] .notes-chev svg{transform:rotate(180deg)}
+.notes-box[open] .notes-label{display:none}
+.notes-box[open] .notes-chev::before{content:"Hide"}
+.btn{transition:background-color 150ms ease-out,color 150ms ease-out,border-color 150ms ease-out,transform 120ms ease-out}
+.btn:hover{background:#1B1F27 !important;color:#FFFFFF !important;border-color:#1B1F27 !important}
+.btn-primary:hover{background:#174B6E !important;border-color:#174B6E !important}
+.btn:active{transform:translateY(1px)}
+.btn.copied{background:#1F5F8B !important;border-color:#1F5F8B !important;color:#FFFFFF !important}
+.btn.copied::before{content:"";display:inline-block;width:9px;height:5px;border-left:2px solid #FFFFFF;border-bottom:2px solid #FFFFFF;transform:rotate(-45deg) translateY(-2px);margin-right:8px}
+/* the one authored moment: the sheet settles onto the desk, once, on load; content visible from 0 ms */
+@media (prefers-reduced-motion:no-preference){
+  .sheet{animation:settle 400ms cubic-bezier(0.16,1,0.3,1) both}
+  @keyframes settle{from{opacity:0.6;transform:translateY(8px)}to{opacity:1;transform:none}}
+}
+@media (max-width:640px){
+  .page{padding:0 !important}
+  .arw{width:38px !important;height:38px !important}
+  .li-acts{margin:8px 4px 0 !important}
+  .li-act{padding:10px 4px !important;gap:4px !important;font-size:13px !important}
+  .prev{left:-14px !important}.next{right:-14px !important}
+  .rail{padding:16px 16px 12px !important}
+  .sheet{border-radius:0 !important;padding:24px 18px 40px !important;box-shadow:none !important}
+  .h1{font-size:28px !important}
+  .card{padding:18px 18px !important}
+  .card-hook{font-size:22px !important}.card-hook-rec{font-size:25px !important}
+  .card-num{font-size:28px !important}.card-num-rec{font-size:32px !important}
+  .steps{flex-wrap:nowrap !important;overflow-x:auto;padding-bottom:4px !important}
+  .step-later .step-label,.step-done .step-label,.step-next .step-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .step{position:relative;flex:0 0 auto;gap:6px !important}
+  .step-line{flex:0 0 10px !important;margin:0 3px !important}
+  .circle{width:23px !important;height:23px !important;flex-basis:23px !important}
+  .table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .table,.table tbody,.table tr,.table td{display:block !important;width:100%;box-sizing:border-box}
+  .table tr{padding:12px 0;border-bottom:1px solid #D8DDE3}
+  .table td{padding:2px 0 !important;border:0 !important;white-space:normal !important}
+  .table td:nth-child(2){font-weight:600}
+  .table td:last-child{color:#4A5160;font-size:15px}
+}
+.pv-btn:disabled{opacity:0.3;cursor:default !important}
+.pv-btn:hover:not(:disabled){background:#1F5F8B !important;color:#FFFFFF !important}
+.pv-btn:focus-visible{outline:2px solid #1F5F8B;outline-offset:2px}
+.li .pv{height:auto !important}
+.sf-row .rd-chip{grid-column:2;grid-row:1 / span 2;align-self:center}
+/* too narrow for side by side (Cowork's artifact panel, 4 Nov test): what the option is comes first, then the post */
+@container (max-width: 919px){
+  .split:not(.split-img) .split-media{order:0 !important;max-width:none !important}
+  .split:not(.split-img) .split-info{position:static !important;max-height:none !important;overflow:visible !important}
+}
