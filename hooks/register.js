@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.0.1'
+const VERSION = '2.0.3'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -46,6 +46,8 @@ let timer = null
 let isPolling = false
 let misses = 0
 let trouble = '' // the last failure in plain words, shown beside the start button
+let picked = 0 // posts picked in the week being worked on, shown above the prompt
+let polls = 0
 const handled = new Set() // event ids already passed on (or ignored), for this server
 const told = new Set() // failures already shown, so each shows once
 const waiting = [] // prompts refused while the session was stopped, sent again after the turn
@@ -114,6 +116,9 @@ function promptFor(ev) {
     ask = 'Use the linkedin-content skill: write the drafts for every picked day of the week of ' + week + ', as the batch in references/board.md describes. Start with board_cli.py take-journal, and report progress with board_cli.py doing and board_cli.py set-status.'
   } else if (ev.kind === 'page_says') {
     ask = 'Use the linkedin-content skill: he sent a note from one of the post pages' + (page ? ' (' + page + ')' : '') + '. Treat his words below as his answer or comment on that page and carry on with that post, as references/board.md describes. Report progress with board_cli.py set-status.'
+  }
+  else if (ev.kind === 'link_folder') {
+    ask = 'Use the linkedin-content skill: he asked on the week board to link a folder of his own (course or training material to read every week). Ask him in the chat for the full path of the folder and one line on what it holds, then add it as references/onboarding.md describes for "add my <name> folder". When it is done, run board_cli.py doing idle so the board stops waiting.'
   }
   return ask === null ? null : ask + whereLine() + quoted(ev.text)
 }
@@ -209,6 +214,15 @@ async function submitPrompt($, text) {
   await tell($, 'submit', reason.slice(0, 200))
 }
 
+// The count of picked posts for the line above the prompt. A board that cannot say it leaves the count as it was.
+async function readPicked($) {
+  try {
+    const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/summary?t=' + encodeURIComponent(info.token))
+    const n = answer.ok ? Number(JSON.parse(answer.text).picked) : NaN
+    if (Number.isInteger(n) && n >= 0 && n !== picked) { picked = n; $.ui.invalidate('ui.render') }
+  } catch (e) { /* the count is a comfort, not a need */ }
+}
+
 async function poll($) {
   if (!info || isPolling) return
   isPolling = true
@@ -230,6 +244,7 @@ async function poll($) {
     }
     if (events.length > 0) await saveCursor($)
     for (const text of prompts) submitPrompt($, text)
+    if (polls++ % 3 === 0) await readPicked($)
   } catch (e) {
     misses += 1
     await tell($, 'fetch', String(e).slice(0, 200))
@@ -297,6 +312,7 @@ export function register(on) {
       return Box({ flexDirection: 'row', gap: 1, children: [
         name,
         Link({ href: boardAddress(), label: 'Open the week board' }),
+        ...(picked > 0 ? [Text({ children: [picked + (picked === 1 ? ' post picked' : ' posts picked')] })] : []),
         version,
       ] })
     }

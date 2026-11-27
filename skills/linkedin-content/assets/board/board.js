@@ -138,9 +138,10 @@ function panelHtml() {
     li += '<li><span><b>Your inbox</b>: links and notes you saved for Claude. ' + (s.inbox ? s.inbox + ' item' + (s.inbox > 1 ? 's' : '') : 'Nothing new') + '</span></li>';
     li += '<li><span><b>Your bench</b>: drafts you did not use. ' + (s.bench ? s.bench + ' set' + (s.bench > 1 ? 's' : '') + ' kept' : 'Empty') + '</span></li>';
     li += '<li><span><b>Your course notes</b> (guidance folder)' + ((s.guidance || []).length ? ': ' + s.guidance.map(esc).join(', ') : '') + '</span> ' + ((s.guidance || []).length ? yes : no('no files found')) + '</li>';
+    li += '<li><span><b>Other folders of yours</b>: course or training material Claude should read every week.' + ((s.linked || []).length ? '' : ' None linked yet.') + '</span> ' +
+      (waiting('link_folder') ? '<span class="no">Claude is asking you in the chat…</span>' : '<button class="b b-std" id="link-folder" data-a="linkfolder"' + (S.read_only ? ' disabled' : '') + '>Link a folder</button>') + '</li>';
     if (s.settings_md) {
       li += (s.linked || []).map(function (f) { return '<li><span><b>Linked folder</b> ' + esc(f.path) + (f.note ? ': ' + esc(f.note) : '') + '</span> ' + (f.found ? yes : no('not found')) + '</li>'; }).join('');
-      if (!(s.linked || []).length) li += '<li><span><b>Linked folders</b>: none in your settings.md</span></li>';
       li += '<li><span><b>Your meeting notes</b> (Granola)</span> ' + (s.granola === 'connected' ? '<span class="yes">connected</span>' : no('not connected')) + '</li>';
     }
     return '<div class="panel" id="panel"><div class="grow"><h2>What Claude reads for your week</h2><ul class="srcs">' + li + '</ul></div>' + done('sources') + '</div>';
@@ -149,6 +150,21 @@ function panelHtml() {
     return '<div class="panel" id="panel"><div class="grow"><h2>How it works, in your own steps</h2><ul class="how"><li><b>Listen</b><span>Your Radar digest, your inbox, your course folders. Listed under Sources.</span></li><li><b>Propose</b><span>This board: three ideas for each day you post. You pick, move, add your own.</span></li><li><b>Create</b><span>"Write my drafts": three drafts and a visual for every picked day, in one run.</span></li><li><b>Critique</b><span>A separate critic scores it against your scorecard. A separate fact checker reads every source.</span></li><li><b>Clean</b><span>The humanizer, every time, as its own step.</span></li><li><b>Publish</b><span>You read, change what you want, and post it yourself. Claude never opens LinkedIn.</span></li></ul><p class="how-end">You step in three times: picking, reading the draft, posting.</p></div>' + done('how') + '</div>';
   }
   return '';
+}
+function missedHtml(ds) {
+  return ((S && S.missed) || []).map(function (m) {
+    var k = m.key, w = NAMES[k] + ' ' + date(m.date).getDate();
+    var h = '<div class="note missed" id="missed-' + k + '"><b>' + w + ' · not posted.</b> ' + (m.page ? 'The draft is still usable.' : 'Nothing was written for it yet.') +
+      '<p class="hook">' + esc(m.hook) + '</p><div class="acts">';
+    if (m.page) h += '<a class="b b-ready" id="missed-read-' + k + '" href="' + esc(pageUrl(m.page)) + '">Read the draft</a>';
+    if (UI.moving['missed-' + k]) {
+      h += ds.length ? '<span>Move it to</span>' + ds.map(function (x) { return '<button class="b b-std" data-a="missto" data-id="' + esc(m.idea_id) + '" data-k="' + x.key + '">' + NAMES[x.key].slice(0, 3) + ' ' + dayNum(x) + '</button>'; }).join('') : '<span>No posting day is left this week.</span>';
+      h += '<button class="b b-quiet" data-a="missmove" data-k="' + k + '">Cancel</button>';
+    } else {
+      h += '<button class="b b-std" id="missed-move-' + k + '" data-a="missmove" data-k="' + k + '">Move it to another day</button><button class="b b-quiet" id="missed-drop-' + k + '" data-a="missdrop" data-k="' + k + '">Drop it</button>';
+    }
+    return h + '</div></div>';
+  }).join('');
 }
 function mixLine(n) {
   var c = S.mix || { top: 0, middle: 0, bottom: 0 };
@@ -196,10 +212,14 @@ function render() {
   if (!S) { if (UI.offline) morph($('#board'), '<div class="empty"><div class="note amber" id="offline" role="alert"><b>The board is not connected.</b> Your picks are saved. Press "Open the week board" above the prompt.</div></div>'); return; }
   var ds = days(), np = S.not_picked || [];
   var blank = !ds.length || !ds.some(function (d) { return d.ideas.length; });
-  var h = headHtml(ds, !blank) + panelHtml();
+  var h = headHtml(ds, !blank) + panelHtml() + missedHtml(ds);
   if (blank) h += emptyHtml(ds);
   else h += '<div class="lanes" id="lanes" style="--n:' + ds.length + '">' + ds.map(laneHtml).join('') + '</div>';
   if (np.length && !blank) h += '<details class="np" id="np" open><summary>Ideas you did not pick (' + np.length + ')</summary><ul>' + np.map(function (x, n) { return '<li><span>' + esc(x.idea.hook) + '</span><button class="b b-quiet" data-a="putback" data-id="' + n + '">Put back on ' + (NAMES[x.day] || 'the board') + '</button></li>'; }).join('') + '</ul></details>';
+  /* The drawing leaves the text of the element that has the focus as it was, so a pressed button would keep
+     its old label ("Why this?" where it should read "Hide"). The focus is taken off and given back after. */
+  var had = document.activeElement;
+  if (had && had.tagName === 'BUTTON' && had.id && $('#board').contains(had)) { if (!focusId) focusId = had.id; had.blur(); }
   morph($('#board'), h);
   $$('#board .stack').forEach(function (el) {
     if (el._s || !window.Sortable) return;
@@ -275,6 +295,10 @@ function act(a, id, k) {
   else if (a === 'unpick') { lastAct[d.key] = now; focusId = 'pick-' + id; send({ type: 'unpick', day: d.key }, NAMES[d.key] + ': pick removed. Saved.'); return; }
   else if (a === 'move') { UI.moving[id] = !UI.moving[id]; focusId = 'move-' + id; }
   else if (a === 'moveto') { moveTo(id, k); return; }
+  else if (a === 'missmove') { UI.moving['missed-' + k] = !UI.moving['missed-' + k]; focusId = 'missed-move-' + k; }
+  else if (a === 'missto') { var to = day(k); send({ type: 'move', idea_id: id, to_day: k }, 'Moved to ' + NAMES[k] + (to ? ' ' + dayNum(to) : '') + '. Saved.'); return; }
+  else if (a === 'missdrop') { UI.moving['missed-' + k] = false; send({ type: 'unpick', day: k }, NAMES[k] + ': dropped. Saved.'); return; }
+  else if (a === 'linkfolder') { send({ type: 'link_folder' }, 'Claude will ask you for the folder in the chat.'); return; }
   else if (a === 'add') { UI.adding[k] = !UI.adding[k]; focusId = UI.adding[k] ? 'add-' + k : 'own-' + k; }
   else if (a === 'saveadd') {
     var box = $('[data-add="' + k + '"]'), t = box ? box.value : '';

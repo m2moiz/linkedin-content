@@ -45,21 +45,68 @@
       };
     }
   }
+  /* A page written before 2.0.2 puts its "Comment on ..." chip at the top right of whatever the pointer is over,
+     which is where "Use hook B" sits, so the press opened a comment box. Here the chip is moved to the first spot
+     that covers no button, link or field: top right inside, above, below, top left inside. */
+  function placeChip(ch, r, pc) {
+    var w = ch.offsetWidth || 130, h = ch.offsetHeight || 30;
+    var cl = function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+    var x = cl(r.right - w - 6, 8, innerWidth - w - 8);
+    var spots = [[x, r.top + 6], [x, r.top - h - 2], [x, r.bottom + 2], [cl(r.left + 6, 8, innerWidth - w - 8), r.top + 6]];
+    var controls = [].filter.call(document.querySelectorAll('button,a[href],input,textarea,select,summary'), function (c) {
+      return !(pc.ui && pc.ui(c)) && c.offsetParent !== null;
+    });
+    var free = function (s) {
+      if (s[1] < 8 || s[1] > innerHeight - h - 8) return false;
+      return !controls.some(function (c) {
+        var q = c.getBoundingClientRect();
+        return q.left < s[0] + w + 4 && q.right > s[0] - 4 && q.top < s[1] + h + 4 && q.bottom > s[1] - 4;
+      });
+    };
+    var p = spots.filter(free)[0] || [x, cl(r.top - h - 2, 8, innerHeight - h - 8)];
+    ch.style.left = p[0] + 'px';
+    ch.style.top = p[1] + 'px';
+  }
+  var chipWatched = false;
+  function watchChip() {
+    var pc = window.PC;
+    if (chipWatched || !pc || typeof pc.hover !== 'function' || typeof pc.place === 'function') return;
+    chipWatched = true;
+    /* Added after the page's own listener, so it runs after the page has put the chip in its old place. */
+    document.addEventListener('mouseover', function () {
+      var now = window.PC, ch = document.getElementById('pc-chip');
+      if (!now || !now.cur || !ch || ch.style.display === 'none') return;
+      placeChip(ch, now.cur.getBoundingClientRect(), now);
+    });
+  }
+
   take();
-  window.addEventListener('load', function () { take(); setTimeout(take, 300); });
+  window.addEventListener('load', function () { take(); watchChip(); setTimeout(function () { take(); watchChip(); }, 300); });
 
   /* The other pages of the same post, and files of his the page points at, open through the board. */
   var dir = page.indexOf('/') > 0 ? page.slice(0, page.lastIndexOf('/')) : '';
   var STEPS = [[/^drafts/i, 'pick-text.html'], [/^refining/i, 'refining.html'], [/^visual assets/i, 'pick-visual.html'], [/^finished/i, 'ready.html']];
+  /* A changed page is written under a new name (ready-2.html, ready-3.html), so a stage leads to the newest
+     page of its kind. The stage he is on never becomes a link. */
+  function newest(name, then) {
+    var base = name.replace(/\.html$/, ''), best = '';
+    (function next(n) {
+      var url = '/page/' + dir + '/' + base + (n > 1 ? '-' + n : '') + '.html?t=' + T;
+      fetch(url, { method: 'GET' }).then(function (r) {
+        if (r.ok) best = url;
+        if (r.ok && n < 20) next(n + 1); else if (best) then(best);
+      }, function () { if (best) then(best); });
+    })(1);
+  }
   function stepLinks() {
     if (!dir) return;
     [].forEach.call(document.querySelectorAll('.stages .stage'), function (el) {
       var words = (el.textContent || '').trim();
+      if (el.getAttribute('aria-current') === 'step' || el.classList.contains('stage-now')) return;
       STEPS.forEach(function (s) {
-        var url = '/page/' + dir + '/' + s[1] + '?t=' + T;
-        if (!s[0].test(words) || page.slice(-s[1].length) === s[1] || el.getAttribute('data-board-link')) return;
-        fetch(url, { method: 'GET' }).then(function (r) {
-          if (!r.ok) return;
+        if (!s[0].test(words) || el.getAttribute('data-board-link')) return;
+        newest(s[1], function (url) {
+          if (el.getAttribute('data-board-link')) return;
           el.setAttribute('data-board-link', '1');
           el.setAttribute('role', 'link');
           el.setAttribute('tabindex', '0');
@@ -68,7 +115,7 @@
           el.style.textUnderlineOffset = '3px';
           el.addEventListener('click', function () { location.href = url; });
           el.addEventListener('keydown', function (e) { if (e.key === 'Enter') location.href = url; });
-        }, function () {});
+        });
       });
     });
   }
@@ -80,6 +127,37 @@
       a.setAttribute('href', '/page/' + h.slice(at + 1) + '?t=' + T);
       a.setAttribute('target', '_blank');
     });
+  }
+
+  /* What Claude is doing, on every post page, as on the board. Shown only while something is being done. */
+  var NAMES = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
+  function doingWords(d) {
+    var k = d.kind, base =
+      /writ|draft/.test(k) ? 'Claude is writing' :
+      /plan/.test(k) ? 'Claude is planning your week' :
+      /idea/.test(k) ? 'Claude is writing new ideas' :
+      /chang/.test(k) ? 'Claude is changing an idea' :
+      /visual|draw/.test(k) ? 'Claude is drawing' :
+      /check|fact|critic/.test(k) ? 'Claude is checking' :
+      'Claude is working: ' + k.replace(/[_-]/g, ' ');
+    return base + (d.day && NAMES[d.day] ? ': ' + NAMES[d.day] : '') + (d.total ? ', ' + d.n + ' of ' + d.total : '');
+  }
+  function statusLine() {
+    if (!window.EventSource || document.getElementById('board-status')) return;
+    var el = document.createElement('div');
+    el.id = 'board-status';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.style.cssText = 'position:fixed;z-index:70;top:22px;left:28px;max-width:230px;box-sizing:border-box;display:none;padding:7px 12px;border-radius:10px;' +
+      'background:#1B1F27;color:#FFFFFF;font:600 13px/1.35 "Source Sans 3","Segoe UI",system-ui,sans-serif;box-shadow:0 4px 14px rgba(27,31,39,0.25)';
+    document.body.appendChild(el);
+    var es = new EventSource('/stream?week=active&t=' + T);
+    es.onmessage = function (e) {
+      var d = (JSON.parse(e.data) || {}).doing || {};
+      el.textContent = d.kind ? doingWords(d) + '. Keep Claude open.' : '';
+      el.style.display = d.kind ? 'block' : 'none';
+    };
+    es.onerror = function () { el.style.display = 'none'; };
   }
 
   function backLink(el) {
@@ -99,6 +177,7 @@
     backLink(document.querySelector('.rail-title'));
     stepLinks();
     fileLinks();
+    statusLine();
     /* He asked to see the whole text: the post preview opens in full, with no "…more" to press. */
     [].forEach.call(document.querySelectorAll('details.li-details'), function (d) { d.open = true; });
   }

@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.0.1"
+VERSION = "2.0.3"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -32,10 +32,10 @@ ACTIONS: dict[str, tuple[str, ...]] = {
     "pick": ("day", "idea_id"), "unpick": ("day",), "move": ("idea_id", "to_day"), "own_idea": ("day", "text"),
     "answer": ("idea_id", "text"), "change_idea": ("idea_id", "text"), "more_ideas": ("day",),
     "pick_recommended": (), "put_back": ("index",), "set_days": ("days", "week_start"), "radar_ok": (),
-    "plan_week": ("week",), "write_drafts": (), "posted": ("day",), "not_posted": ("day",),
+    "plan_week": ("week",), "write_drafts": (), "posted": ("day",), "not_posted": ("day",), "link_folder": (),
 }
 # Actions that become an event for Claude.
-EVENT_KINDS = ("plan_week", "more_ideas", "change_idea", "write_drafts", "page_says")
+EVENT_KINDS = ("plan_week", "more_ideas", "change_idea", "write_drafts", "page_says", "link_folder")
 SETTINGS_ACTIONS = ("set_days", "radar_ok")
 IDEA_TEXT = ("hook", "why", "why_now", "you_add", "from", "source_url", "format", "funnel", "needs", "answer",
              "moved_from", "changed")
@@ -264,6 +264,9 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
         if idea["state"] == "picked":
             if pick_of(dst) is not None:
                 idea["state"] = "open"
+            elif src["status"] in AFTER_WRITING and src["status"] != "posted":
+                # What was written for this pick goes with it: a draft stays usable on its new day.
+                dst["status"], dst["post_dir"], dst["note"] = src["status"], src["post_dir"], src["note"]
             else:
                 _back_to_picked(dst)
         dst["ideas"].insert(0, idea)
@@ -362,6 +365,9 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
             raise Refused(f"{NAMES[day['key']]} is not marked as posted.")
         day["status"] = "ready" if day["post_dir"] else "picked"
         _journal(b, now, "not posted after all", day["key"])
+
+    elif kind == "link_folder":
+        _journal(b, now, "asked to link a folder")
 
     b["saved_at"], b["version"] = now, VERSION
     return b

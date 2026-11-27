@@ -104,11 +104,22 @@ class Desk:
     # ----- what the page draws -----
     def state(self, which: object) -> dict:
         with self.lock:
+            if which == "active":  # the week Claude last worked on, for a post page that does not know its week
+                which = ""
             monday = self.monday(which)
             board, problems, writable = self.load(monday)
             today = self.today()
             settings = self.settings()
             v = state.view(board, settings, today, which if which == "this" else monday)
+            # A day of this week that has gone by with a pick that was not posted. The view leaves past days out.
+            v["missed"] = []
+            if which == "this":
+                for d in board["days"]:
+                    date = state.day_date(monday, d["key"], settings["week_start"])
+                    pick = state.pick_of(d)
+                    if settings["days"].get(d["key"]) and date < today and pick is not None and d["status"] not in ("posted", "writing"):
+                        v["missed"].append({"key": d["key"], "date": date, "idea_id": pick["id"], "hook": pick["hook"],
+                                            "status": d["status"], "page": store.newest_page(self.folder, d.get("post_dir"))})
             for d in v["days"]:
                 d["page"] = store.newest_page(self.folder, d.get("post_dir"))
             radar = store.radar(self.folder, today)
@@ -120,6 +131,14 @@ class Desk:
                       "this_monday": state.monday_for(today, settings["week_start"], "this"),
                       "next_monday": state.monday_for(today, settings["week_start"], "next")})
             return v
+
+    def summary(self) -> dict:
+        """How many posts are picked in the week Claude last worked on, for the line above the prompt."""
+        with self.lock:
+            monday = self.monday("")
+            board, _, _ = self.load(monday)
+            days = self.settings()["days"]
+            return {"week": monday, "picked": sum(1 for d in board["days"] if days.get(d["key"]) and state.pick_of(d) is not None)}
 
     def tell(self) -> None:
         for q in list(self.listeners):
@@ -337,6 +356,8 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.page(path[len("/page/"):], how, url)
                 if path == "/state":
                     return self.send_json(desk.state((q.get("week") or ["next"])[0]))
+                if path == "/summary":
+                    return self.send_json(desk.summary())
                 if path == "/events":
                     try:
                         since = int((q.get("since") or ["0"])[0])

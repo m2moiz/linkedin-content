@@ -23,6 +23,7 @@ His clicks arrive as a short message that names the action. His own words arrive
 | Change this idea | Section "One day again" |
 | Write my drafts | Section "Write my drafts" |
 | A message from a post page | Section "The post pages" |
+| Link a folder (from Sources) | Ask him in the chat for the folder's full path and one line on what it holds, then follow "add my <name> folder" in `references/onboarding.md`. Then `doing "<folder>" idle`, so the board stops waiting |
 
 Before any writing, say what you are doing on the board: `python3 "<skill>/scripts/board_cli.py" doing "<folder>" <kind> [--day <key> --n <i> --total <n>]`. When you stop, for any reason: `... doing "<folder>" idle`. A board that says "writing" while nothing is written is the failure he hates most.
 
