@@ -99,6 +99,8 @@
     backLink(document.querySelector('.rail-title'));
     stepLinks();
     fileLinks();
+    /* He asked to see the whole text: the post preview opens in full, with no "…more" to press. */
+    [].forEach.call(document.querySelectorAll('details.li-details'), function (d) { d.open = true; });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', link); else link();
 })();
