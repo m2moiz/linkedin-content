@@ -62,7 +62,7 @@ def status(folder: Path, today: dt.date) -> dict:
                       "Granola is not connected yet. With it I can find stories and coaching notes in your meetings."),
                       "Connect Granola? In Claude: Customize, Connectors, Granola, Connect. Then say done, or say no.",
                       "settings.md, Granola"))
-    brand = (folder / "brand.md").read_text() if (folder / "brand.md").exists() else ""
+    brand = (folder / "brand.md").read_text(encoding="utf-8") if (folder / "brand.md").exists() else ""
     m = re.search(r"^- Headline:[ \t]*(.*)$", brand, re.MULTILINE)
     headline = m.group(1).strip() if m else ""
     items.append(item("headline", NEEDED, "done" if headline else "missing",
@@ -82,7 +82,7 @@ def status(folder: Path, today: dt.date) -> dict:
         st, says = "missing", "No Radar digest in the radar folder; planning needs one."
     items.append(item("radar", NEEDED, st, says,
                       "Run your Radar (or copy its newest digest into the radar folder), then say done.", "radar/"))
-    facts = (folder / "facts.md").read_text() if (folder / "facts.md").exists() else ""
+    facts = (folder / "facts.md").read_text(encoding="utf-8") if (folder / "facts.md").exists() else ""
     open_rows = table_rows(section_starting(facts, "Unconfirmed"))
     items.append(item("unconfirmed", BETTER, "done" if not open_rows else "ask",
                       f"{len(open_rows)} facts about you wait for your yes or no; until then no post uses them." if open_rows
@@ -95,7 +95,7 @@ def status(folder: Path, today: dt.date) -> dict:
                       "Tell me one moment from your SAP years you would retell to a partner CEO: when, where, what happened, what you did.",
                       "facts.md, Turning points"))
     try:
-        people = json.loads((folder / "people.json").read_text()).get("people", [])
+        people = json.loads((folder / "people.json").read_text(encoding="utf-8")).get("people", [])
     except (OSError, json.JSONDecodeError):
         people = []
     allowed = [p for p in people if p.get("consent")]
@@ -138,4 +138,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))

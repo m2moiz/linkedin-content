@@ -180,6 +180,9 @@
     statusLine();
     /* He asked to see the whole text: the post preview opens in full, with no "…more" to press. */
     [].forEach.call(document.querySelectorAll('details.li-details'), function (d) { d.open = true; });
+    /* A page written before 2.0.4 lets the post card shrink to the height of its column and hide the rest, so
+       the opened post was cut off with nothing to scroll. The card keeps its full height and the column scrolls. */
+    [].forEach.call(document.querySelectorAll('article.li, .li'), function (c) { c.style.flexShrink = '0'; });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', link); else link();
 })();

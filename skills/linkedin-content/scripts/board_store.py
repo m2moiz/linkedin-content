@@ -70,6 +70,10 @@ def read_board(folder: Path, monday: str) -> dict | None:
         raise Unreadable(f"Could not read weeks/{monday}/board.json") from e
     if not isinstance(data, dict) or not isinstance(data.get("days"), list):
         raise Unreadable(f"Could not read weeks/{monday}/board.json")
+    for d in data["days"]:
+        if not (isinstance(d, dict) and isinstance(d.get("key"), str) and isinstance(d.get("status"), str)
+                and isinstance(d.get("ideas"), list) and all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in d["ideas"])):
+            raise Unreadable(f"Could not read weeks/{monday}/board.json")
     return data
 
 
@@ -161,6 +165,20 @@ def read_active(folder: Path) -> str:
     return week if isinstance(week, str) and MONDAY.fullmatch(week) else ""
 
 
+def read_jobs(folder: Path) -> list[dict]:
+    """What was asked of Claude and how far each ask got. An unreadable file counts as none."""
+    try:
+        data = _read_json(our_dir(folder) / "jobs.json")
+    except (OSError, ValueError):
+        return []
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return [j for j in jobs if isinstance(j, dict) and isinstance(j.get("id"), int) and isinstance(j.get("state"), str)] if isinstance(jobs, list) else []
+
+
+def write_jobs(folder: Path, jobs: list[dict]) -> None:
+    _write_whole(our_dir(folder) / "jobs.json", json.dumps({"schema": 1, "jobs": jobs}, ensure_ascii=False, indent=1) + "\n")
+
+
 def write_active(folder: Path, monday: str) -> None:
     _write_whole(our_dir(folder) / "active.json", json.dumps({"week": _check_monday(monday)}) + "\n")
 
@@ -170,6 +188,38 @@ def log(folder: Path, *parts: str) -> None:
     line = "\t".join([dt.datetime.now().isoformat(timespec="seconds")] + [str(p).replace("\t", " ").replace("\n", " ") for p in parts])
     with open(our_dir(folder) / "board.log", "a", encoding="utf-8", newline="\n") as f:
         f.write(line + "\n")
+
+
+TRACE_MAX = 2_000_000  # bytes; past this the older half is dropped
+
+
+def trace(folder: Path, kind: str, **fields: object) -> None:
+    """One line in trace.jsonl: the time, the kind, and what is known about it. Names, counts and times only:
+    never the text of an idea or a post. A trace that cannot be written never stops the board."""
+    try:
+        p = our_dir(folder) / "trace.jsonl"
+        line = json.dumps({"t": dt.datetime.now().isoformat(timespec="milliseconds"), "kind": kind, **fields}, ensure_ascii=False)
+        with open(p, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line + "\n")
+        if p.stat().st_size > TRACE_MAX:
+            lines = p.read_text(encoding="utf-8").splitlines()
+            _write_whole(p, "\n".join(lines[len(lines) // 2:]) + "\n")
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def read_trace(folder: Path, last: int = 200) -> list[dict]:
+    try:
+        lines = (our_dir(folder) / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for ln in lines[-max(1, min(last, 5000)):]:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return out
 
 
 def read_server(folder: Path) -> dict | None:
@@ -239,7 +289,7 @@ def sources(folder: Path) -> dict:
                                        "found": (p if p.is_absolute() else folder / p).is_dir()})
                     elif part == "granola" and (g := re.match(r"^- Granola: (\w+)", ln)):
                         granola = g.group(1)
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError, RuntimeError, ValueError):  # RuntimeError: a "~name" path of no such user
             has_settings = False
     return {"inbox": len(files(folder / "inbox")), "bench": bench, "guidance": files(folder / "guidance"),
             "settings_md": has_settings, "linked": linked, "granola": granola}

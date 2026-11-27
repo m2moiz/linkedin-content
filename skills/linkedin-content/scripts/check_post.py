@@ -49,11 +49,11 @@ def load_people(folder: Path) -> tuple[dict[str, bool], set[str]]:
     allowed: set[str] = set()
     pj = folder / "people.json"
     if pj.exists():
-        for p in json.loads(pj.read_text()).get("people", []):
+        for p in json.loads(pj.read_text(encoding="utf-8")).get("people", []):
             consent[p["name"]] = bool(p.get("consent"))
     facts = folder / "facts.md"
     if facts.exists():
-        text = facts.read_text()
+        text = facts.read_text(encoding="utf-8")
         m = re.search(r"## Names he allows(.*?)(?:\n## |\Z)", text, re.DOTALL)
         if m:
             allowed.update(f"{a} {b}" for a, b in NAME.findall(m.group(1)))
@@ -69,10 +69,10 @@ def quoted_nearby(text: str, name: str) -> bool:
 def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
     fails: list[str] = []
     warns: list[str] = []
-    post = (post_dir / "post.txt").read_text()
+    post = (post_dir / "post.txt").read_text(encoding="utf-8")
     comment_path = post_dir / "first-comment.txt"
-    comment = comment_path.read_text() if comment_path.exists() else ""
-    facts_used = (post_dir / "facts-used.md").read_text() if (post_dir / "facts-used.md").exists() else ""
+    comment = comment_path.read_text(encoding="utf-8") if comment_path.exists() else ""
+    facts_used = (post_dir / "facts-used.md").read_text(encoding="utf-8") if (post_dir / "facts-used.md").exists() else ""
     consent, allowed = load_people(folder)
 
     if "@" in post:
@@ -115,14 +115,14 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
 
     for m in OFFER_WORDS.finditer(post):
         word = m.group(1).lower()
-        facts_text = (folder / "facts.md").read_text().lower() if (folder / "facts.md").exists() else ""
+        facts_text = (folder / "facts.md").read_text(encoding="utf-8").lower() if (folder / "facts.md").exists() else ""
         if word.replace(" ", "") not in facts_text.replace(" ", "") and word not in facts_used.lower():
             warns.append(f"warn offer-invented: '{m.group(1)}' is offered but facts.md lists no such resource")
             break
 
     stamp = re.compile(r'<meta name="rendered-by" content="render.py ([0-9a-f]{16})">')
     for html in sorted(post_dir.glob("*/slide-*.html")):
-        page = html.read_text()
+        page = html.read_text(encoding="utf-8")
         m = stamp.search(page)
         if not m:
             continue  # rendered before stamps existed
@@ -154,14 +154,14 @@ def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
     if not critiques:
         fails.append("fail no-critique: reviews/critique-<n>.md is missing; the critic must score the text before he sees it (references/critique.md)")
     for c in critiques:
-        head = c.read_text()[:400]
+        head = c.read_text(encoding="utf-8")[:400]
         if "kind: separate agent" not in head:
             warns.append(f"warn review-same-session: {c.name} was not written by a separate agent; say so in the delivery block")
     fc = rv / "fact-check.json"
     if not fc.exists():
         fails.append("fail no-fact-check: reviews/fact-check.json is missing; the fact checker opens every source first (references/writing.md)")
         return fails, warns
-    data = json.loads(fc.read_text())
+    data = json.loads(fc.read_text(encoding="utf-8"))
     # the fact checker also checks the image text and the first comment (Cowork test, 4 Nov 2026: nine image claims
     # were reported stale because only the caption was searched)
     def strings(x):
@@ -175,10 +175,10 @@ def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
                 yield from strings(v)
     texts = [post]
     if (post_dir / "first-comment.txt").exists():
-        texts.append((post_dir / "first-comment.txt").read_text())
+        texts.append((post_dir / "first-comment.txt").read_text(encoding="utf-8"))
     for spec in post_dir.glob("visual*.json"):
         try:
-            texts.extend(strings(json.loads(spec.read_text())))
+            texts.extend(strings(json.loads(spec.read_text(encoding="utf-8"))))
         except ValueError:
             continue
     norm = lambda s: re.sub(r"\s+", " ", s.replace("’", "'")).strip().lower()
@@ -216,4 +216,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.0.3'
+const VERSION = '2.1.2'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -48,6 +48,25 @@ let misses = 0
 let trouble = '' // the last failure in plain words, shown beside the start button
 let picked = 0 // posts picked in the week being worked on, shown above the prompt
 let polls = 0
+let pythonName = 'python3' // the name that started the server on this computer, for the commands a job is given
+
+// Jobs. A job that needs no chat with him runs as its own background agent, beside the session and beside
+// other jobs, so a small ask never waits behind a post. The rest go to the session, one at a time.
+const MAX_SIDE = 8 // a whole week of posts and two small asks at once; Claude Code itself allows 20
+const SIDE_KINDS = ['plan_week', 'more_ideas', 'change_idea', 'write_drafts']
+const FIRST = { change_idea: 0, more_ideas: 1, plan_week: 2, write_drafts: 3 } // short jobs go first
+// The model each kind of job is written with. Writing ideas and drafts goes to the faster model; the critic,
+// who judges the result, keeps the strongest one (agents/critic.md).
+const MODEL = { plan_week: 'sonnet', more_ideas: 'sonnet', change_idea: 'sonnet', write_drafts: 'sonnet' }
+const todo = [] // jobs read from the board and not started: { ev, text }
+const side = new Map() // agent id -> job id, for the background agents that are running
+const helpers = new Map() // agent id of a helper one of them started (critic, fact checker) -> job id
+const beats = new Map() // job id -> when its last sign of life was sent
+const calls = new Map() // job id -> { tool name: calls not yet reported }
+const asking = new Set() // job ids with a tool call that has to be approved and has not run yet
+const shownAsking = new Set() // those of them the board has been told about
+let canSpawn = null // null: not tried yet. false: this Claude Code cannot, so every job goes to the session
+let mainJob = null // the job the session is working on
 const handled = new Set() // event ids already passed on (or ignored), for this server
 const told = new Set() // failures already shown, so each shows once
 const waiting = [] // prompts refused while the session was stopped, sent again after the turn
@@ -112,6 +131,8 @@ function promptFor(ev) {
     ask = 'Use the linkedin-content skill: he asked on the week board for more ideas for ' + day + ' in the week of ' + week + '. Write three new ideas for that day only and put them on the board with board_cli.py put-ideas, as references/board.md describes.'
   } else if (ev.kind === 'change_idea') {
     ask = 'Use the linkedin-content skill: he asked on the week board to change the idea ' + idea + ' (' + day + ', week of ' + week + '). Rewrite that one idea the way his words below ask and put it back on the board with board_cli.py put-ideas, as references/board.md describes.'
+  } else if (ev.kind === 'write_drafts' && ev.day) {
+    ask = 'Use the linkedin-content skill: write the post for ' + day + ' of the week of ' + week + ', for the picked idea ' + idea + ', as "Write my drafts" in references/board.md describes for one day. Start with board_cli.py take-journal. Run board_cli.py set-status ' + day + ' writing before you write, and board_cli.py set-status ' + day + ' draft_ready with --post-dir when its pages are written. Write only this day.'
   } else if (ev.kind === 'write_drafts') {
     ask = 'Use the linkedin-content skill: write the drafts for every picked day of the week of ' + week + ', as the batch in references/board.md describes. Start with board_cli.py take-journal, and report progress with board_cli.py doing and board_cli.py set-status.'
   } else if (ev.kind === 'page_says') {
@@ -173,6 +194,7 @@ async function startServer($) {
     let run
     try {
       run = await $.process.run([python, script, 'start', folder])
+      pythonName = python
     } catch (e) {
       // The program is not there, or it did not finish in time.
       if (/time|still running/i.test(String(e))) didRun = true
@@ -199,12 +221,166 @@ async function startServer($) {
   return false
 }
 
-// Not awaited by the timer: submit waits until the session is idle.
-async function submitPrompt($, text) {
+// Tell the board about one job: { state, step, why }. Any report counts as a sign of life.
+async function report($, id, body) {
+  if (!info || typeof id !== 'number') return { ok: false }
+  try {
+    const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/job?t=' + encodeURIComponent(info.token),
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }) })
+    return JSON.parse(answer.text)
+  } catch (e) {
+    return { ok: false }
+  }
+}
+
+// What a background agent is told on top of the job itself.
+function sideLines(ev) {
+  const cli = '"' + joinPath(skillDir, ['scripts', 'board_cli.py']) + '"'
+  return '\n\nThis is job ' + ev.id + ' of the week board. It runs in the background, beside other jobs. ' +
+    'Say which step you are starting, in two to four plain words, each time you start one: ' +
+    pythonName + ' ' + cli + ' step "' + folder + '" ' + ev.id + ' <words> (for example: reading your notes, three drafts, critic, fact check, visual, pages). ' +
+    'Do not run board_cli.py doing: other jobs share the board. Do this one job, then stop. Ask no question: nobody is watching this job.'
+}
+
+function nameOf(ev) {
+  const what = { plan_week: 'plan the week', more_ideas: 'three other ideas', change_idea: 'change an idea', write_drafts: 'write the post' }[ev.kind] || 'board job'
+  return what + (ev.day ? ' for ' + plainName(ev.day) : '')
+}
+
+// Start a job as a background agent. False when this Claude Code cannot, or refuses.
+async function spawnJob($, job) {
+  if (canSpawn === false) return false
+  try {
+    const started = await $.agent.spawn({ prompt: job.text + sideLines(job.ev), description: nameOf(job.ev), name: 'board-' + job.ev.id, model: MODEL[job.ev.kind] })
+    let agentId = started && !started.deny ? started.agentId : ''
+    if (started && !started.deny && !agentId) {
+      // The answer carried no id: the agent is looked up by the name it was started under.
+      const mine = (await $.agent.list() || []).find((a) => a && a.name === 'board-' + job.ev.id)
+      agentId = mine ? mine.id : ''
+    }
+    if (agentId) {
+      canSpawn = true
+      side.set(agentId, job.ev.id)
+      return true
+    }
+    await logLine($, 'spawn: refused, jobs go to the session | ' + String((started && started.deny) || 'no agent id').slice(0, 200))
+  } catch (e) {
+    await logLine($, 'spawn: failed, jobs go to the session | ' + String(e).slice(0, 200))
+  }
+  canSpawn = false
+  return false
+}
+
+// Start what can start: short jobs first, at most MAX_SIDE background agents, anything else to the session.
+async function pump($) {
+  todo.sort((a, b) => ((FIRST[a.ev.kind] ?? 9) - (FIRST[b.ev.kind] ?? 9)) || (a.ev.id - b.ev.id))
+  for (let i = 0; i < todo.length;) {
+    const job = todo[i]
+    const wantsSide = SIDE_KINDS.includes(job.ev.kind) && canSpawn !== false
+    if (wantsSide && side.size >= MAX_SIDE) { i += 1; continue }
+    todo.splice(i, 1)
+    if (wantsSide) {
+      const claim = await report($, job.ev.id, { state: 'running' })
+      if (claim && claim.ok === false && claim.state) continue // taken back or already ended on the board
+      if (await spawnJob($, job)) continue
+    }
+    submitPrompt($, job.text, job.ev.id)
+  }
+}
+
+// One job has ended, the way its runner sees it. The board checks whether the work arrived.
+async function finish($, id, state, why, tokens) {
+  beats.delete(id)
+  asking.delete(id)
+  shownAsking.delete(id)
+  const body = { state }
+  if (why) body.why = why
+  if (calls.has(id)) { body.tools = calls.get(id); calls.delete(id) }
+  if (tokens) body.tokens = tokens
+  await report($, id, body)
+}
+
+// The call that had to be approved has run, or was refused: the job is no longer waiting for him.
+// (The order is tool.call, tool.check, then tool.run once it is allowed; seen in a real session on 27 Nov 2026.)
+function answered($, agentId) {
+  const id = agentId ? (side.has(agentId) ? side.get(agentId) : helpers.get(agentId)) : mainJob
+  if (typeof id !== 'number' || !asking.has(id)) return
+  asking.delete(id)
+  if (shownAsking.delete(id)) report($, id, { asking: false })
+}
+
+// A tool call is a sign of life for the job it belongs to, and is counted by tool name for the trace.
+// Sent at most every five seconds for each job.
+async function beat($, agentId, tool) {
+  const id = agentId ? (side.has(agentId) ? side.get(agentId) : helpers.get(agentId)) : mainJob
+  if (typeof id !== 'number') return
+  const counted = calls.get(id) || {}
+  const name = plainName(tool) || 'tool'
+  counted[name] = (counted[name] || 0) + 1
+  calls.set(id, counted)
+  const now = Date.now()
+  if (now - (beats.get(id) || 0) < 5000) return
+  beats.set(id, now)
+  calls.delete(id)
+  report($, id, { tools: counted })
+}
+
+// Where a background agent stands: running, waiting (on helpers it started), idle (its turn is over) or ended.
+async function statusOf($, agentId) {
+  try {
+    const mine = (await $.agent.list() || []).find((a) => a && a.id === agentId)
+    return mine ? String(mine.status || '') : ''
+  } catch (e) {
+    return ''
+  }
+}
+
+// A background agent's turn is over. If it only stopped to wait for helpers it started, the job goes on;
+// otherwise the job is reported, and its place goes to the next one waiting.
+async function sideTurnOver($, agentId, isAborted) {
+  const id = side.get(agentId)
+  const status = isAborted ? 'killed' : await statusOf($, agentId)
+  if (status === 'waiting' || status === 'running' || status === 'pending') {
+    report($, id, { step: 'waiting for its helpers' })
+    return
+  }
+  side.delete(agentId)
+  for (const [helper, job] of helpers) if (job === id) helpers.delete(helper)
+  await finish($, id, isAborted ? 'failed' : 'done', isAborted ? 'It was stopped.' : '', await tokensOf($, agentId))
+  pump($)
+}
+
+// A turn can end without the bridge hearing of it. Every few readings, an agent that has ended is noticed.
+async function sweep($) {
+  for (const agentId of [...side.keys()]) {
+    const status = await statusOf($, agentId)
+    if (status === 'completed' || status === 'failed' || status === 'killed') {
+      const id = side.get(agentId)
+      side.delete(agentId)
+      await finish($, id, status === 'completed' ? 'done' : 'failed', status === 'completed' ? '' : 'It was stopped.', await tokensOf($, agentId))
+    }
+  }
+  if (side.size < MAX_SIDE && todo.length) pump($)
+}
+
+// How many tokens a background agent has used, for the trace. Zero when it cannot be read.
+async function tokensOf($, agentId) {
+  try {
+    const mine = (await $.agent.list() || []).find((a) => a && a.id === agentId)
+    return mine && Number.isInteger(mine.tokenCount) ? mine.tokenCount : 0
+  } catch (e) {
+    return 0
+  }
+}
+
+// Not awaited by the timer: submit waits until the session is idle. With a job id, the board hears when the
+// session takes the job up.
+async function submitPrompt($, text, jobId) {
   let reason = ''
   try {
     const result = await $.prompt.submit({ text })
     reason = String((result && result.drop) || '')
+    if (!reason && typeof jobId === 'number') { mainJob = jobId; report($, jobId, { state: 'running' }) }
   } catch (e) {
     reason = String((e && e.message) || e)
   }
@@ -234,16 +410,17 @@ async function poll($) {
     const events = Array.isArray(body) ? body : body && Array.isArray(body.events) ? body.events : []
     misses = 0
     told.delete('fetch')
-    const prompts = []
     for (const ev of events) {
       if (!ev || ev.id === undefined || ev.id === null || handled.has(ev.id)) continue
       handled.add(ev.id)
       if (typeof ev.id === 'number' && ev.id > lastId) lastId = ev.id
+      if (ev.state && ev.state !== 'queued') continue // already running, ended or taken back: nothing to start
       const text = promptFor(ev)
-      if (text !== null) prompts.push(text)
+      if (text !== null) todo.push({ ev, text })
     }
     if (events.length > 0) await saveCursor($)
-    for (const text of prompts) submitPrompt($, text)
+    await pump($)
+    if (polls % 5 === 4 && side.size) await sweep($)
     if (polls++ % 3 === 0) await readPicked($)
   } catch (e) {
     misses += 1
@@ -332,15 +509,55 @@ export function register(on) {
 
   on('tool.call', async ($, e, next) => {
     if (reachesLinkedIn(e)) return { deny: NEVER_LINKEDIN }
-    return next(e)
+    beat($, e && e.agentId, e && e.tool) // not awaited: the call does not wait for the board
+    const result = await next(e)
+    answered($, e && e.agentId)
+    return result
   }).catch(async ($, e, next) => {
     // The check itself failed. If the call had already gone on, give its result; otherwise it does not run.
     if (next.called) return next(e)
     return { deny: 'The check that keeps the LinkedIn tool off LinkedIn failed (' + next.error.kind + '), so this call was not run. Try it again.' }
   })
 
+  // A tool call of one of the board's jobs that has to be approved by him: the board says where to look,
+  // so a job that waits for his OK never looks like a job that hangs. The verdict itself is left as it is.
+  on('tool.check', async ($, e, next) => {
+    const verdict = await next(e)
+    const agentId = e && e.agentId
+    const id = agentId ? (side.has(agentId) ? side.get(agentId) : helpers.get(agentId)) : mainJob
+    if (typeof id === 'number' && verdict && verdict.decision === 'ask' && !asking.has(id)) {
+      // An ask goes to whoever decides in his mode. In auto mode that is answered within a moment and the tool
+      // runs; only a question that still stands after six seconds is one he has to answer himself.
+      asking.add(id)
+      $.clock.after(6000, () => { if (asking.has(id)) { shownAsking.add(id); report($, id, { asking: true }) } })
+    }
+    return verdict
+  })
+
+  on('tool.run', async ($, e, next) => {
+    answered($, e && e.agentId)
+    return next(e)
+  })
+
+  // A helper started by one of the board's agents belongs to that agent's job: its tool calls count for it.
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    const parent = e && e.parentAgentId
+    const job = parent ? (side.has(parent) ? side.get(parent) : helpers.get(parent)) : undefined
+    if (typeof job === 'number' && started && started.agentId) helpers.set(started.agentId, job)
+    return started
+  })
+
   on('turn.complete', async ($, e, next) => {
     if (!folder) wake($)
+    const agentId = e && e.agentId
+    if (agentId && side.has(agentId)) {
+      await sideTurnOver($, agentId, !!e.isAborted)
+    } else if (!agentId && mainJob !== null) {
+      const id = mainJob
+      mainJob = null
+      await finish($, id, e && e.isAborted ? 'failed' : 'done', e && e.isAborted ? 'It was stopped.' : '')
+    }
     // Prompts refused while the session was stopped go out again, not awaited.
     for (const text of waiting.splice(0)) submitPrompt($, text)
     return next(e)

@@ -110,7 +110,7 @@ S = {
     "link": f"color:{ACCENT};font-family:{FONT};font-size:15px;font-weight:600;text-underline-offset:3px",
     # the LinkedIn preview: the feed's own proportions, type and colours, from his files only
     "li": f"background:#FFFFFF;border-radius:8px;box-shadow:0 0 0 1px rgba(0,0,0,0.10),0 2px 8px rgba(0,0,0,0.05);font-family:{LI_FONT};"
-          "color:rgba(0,0,0,0.9);max-width:555px;overflow:hidden",
+          "color:rgba(0,0,0,0.9);max-width:555px;overflow:hidden;flex-shrink:0",
     "li-head": "display:flex;gap:8px;padding:12px 16px 0;align-items:flex-start",
     "li-av": "width:48px;height:48px;border-radius:50%;flex:0 0 48px;object-fit:cover;background:#DCE6F0;color:#38434F;"
              "display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:600",
@@ -684,7 +684,7 @@ def load_boxes(path: str) -> list:
     if not f.is_file():
         return []
     try:
-        return json.loads(f.read_text()).get(Path(path).name, [])
+        return json.loads(f.read_text(encoding="utf-8")).get(Path(path).name, [])
     except (OSError, json.JSONDecodeError, AttributeError):
         return []
 
@@ -1475,7 +1475,7 @@ def build_html(spec: dict) -> str:
     out = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
            f"<title>{esc(spec['title'])}</title>",
            '<meta name="viewport" content="width=device-width,initial-scale=1">',
-           f"<style>{FONTS.read_text() if FONTS.exists() else ''}\n{STYLE_SHEET.read_text()}</style></head>",
+           f"<style>{FONTS.read_text(encoding="utf-8") if FONTS.exists() else ''}\n{STYLE_SHEET.read_text(encoding="utf-8")}</style></head>",
            f'<body class="body" style="{S["body"]}">']
     commands = spec.get("commands", [])
     if spec.get("options"):  # the numbers live on the cards
@@ -1579,7 +1579,7 @@ def main(argv: list[str]) -> int:
         return 2
     spec_path, out_path = Path(argv[1]), Path(argv[2])
     try:
-        spec = json.loads(spec_path.read_text())
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
         page = build_html(spec)
     except (OSError, json.JSONDecodeError) as e:
         print(f"pick_page: cannot read spec: {e}", file=sys.stderr)
@@ -1588,10 +1588,13 @@ def main(argv: list[str]) -> int:
         print(f"pick_page: {e}", file=sys.stderr)
         return 1
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(page)
+    out_path.write_text(page, encoding="utf-8")
     print(f"pick page: {out_path}")
     return 0
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))

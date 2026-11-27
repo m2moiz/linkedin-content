@@ -38,7 +38,7 @@ def load_runs(folder: Path) -> list[dict]:
     runs = []
     for path in sorted(folder.glob("posts/*/run.json")):
         try:
-            run = json.loads(path.read_text())
+            run = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             raise RunError(f"{path}: not JSON ({e})") from e
         for key in ("date", "post"):
@@ -55,7 +55,7 @@ def journal_entries(folder: Path) -> list[dict]:
         return []
     pat = re.compile(r"^- (\d{4}-\d{2}-\d{2}) · (.+?) · (\w+) · ([\w-]+) · (?:.*? · )?> \"(.*)\" · learned: (.+)$")
     out = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if m := pat.match(line.strip()):
             out.append(dict(zip(("date", "post", "stage", "kind", "words", "learned"), m.groups())))
     return out
@@ -212,7 +212,7 @@ def main(argv: list[str]) -> int:
         return 1
     text = render(runs, proposals(journal_entries(folder)))
     if len(argv) == 3:
-        (folder / "lessons.md").write_text(text)
+        (folder / "lessons.md").write_text(text, encoding="utf-8")
         print(f"lessons: {folder / 'lessons.md'} ({len(runs)} runs)")
     else:
         print(text)
@@ -220,4 +220,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))

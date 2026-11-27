@@ -67,5 +67,5 @@ def metrics(path):
 
 if __name__ == "__main__":
     result = {family: metrics(FONTS / name) for family, name in FILES.items()}
-    (FONTS / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
+    (FONTS / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print("metrics:", {k: len(v) for k, v in result.items()}, "->", FONTS / "metrics.json")

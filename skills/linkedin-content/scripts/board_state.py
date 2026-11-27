@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.0.3"
+VERSION = "2.1.2"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -33,6 +33,7 @@ ACTIONS: dict[str, tuple[str, ...]] = {
     "answer": ("idea_id", "text"), "change_idea": ("idea_id", "text"), "more_ideas": ("day",),
     "pick_recommended": (), "put_back": ("index",), "set_days": ("days", "week_start"), "radar_ok": (),
     "plan_week": ("week",), "write_drafts": (), "posted": ("day",), "not_posted": ("day",), "link_folder": (),
+    "retry_job": ("id",), "cancel_job": ("id",),
 }
 # Actions that become an event for Claude.
 EVENT_KINDS = ("plan_week", "more_ideas", "change_idea", "write_drafts", "page_says", "link_folder")
@@ -300,8 +301,7 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
     elif kind == "more_ideas":
         day = _day(b, a["day"])
         _not_writing(day)
-        _set_aside(b, day)
-        _settle(day)
+        # The ideas he has stay on the day until the new ones arrive; put_ideas sets them aside then.
         _journal(b, now, "asked for three other ideas", day["key"])
 
     elif kind == "pick_recommended":
@@ -342,8 +342,7 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
         _journal(b, now, "asked to plan the week", text=a["week"])
 
     elif kind == "write_drafts":
-        if any(d["status"] == "writing" for d in days_on):
-            raise Refused("Claude is already writing. Wait until it has finished.")
+        # One day may be written while another is asked for: each day is its own job.
         todo = [d["key"] for d in days_on if d["status"] == "picked"]
         if not todo:
             raise Refused("Pick an idea first.")
@@ -368,6 +367,10 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
 
     elif kind == "link_folder":
         _journal(b, now, "asked to link a folder")
+
+    elif kind in ("retry_job", "cancel_job"):
+        if not isinstance(a["id"], int) or isinstance(a["id"], bool):
+            raise Refused("That request names no job. Reload the page.")
 
     b["saved_at"], b["version"] = now, VERSION
     return b
@@ -521,12 +524,15 @@ def take_journal(board: dict, now: str = "") -> tuple[dict, list]:
     return b, lines
 
 
-def recover(board: dict, now: str) -> dict:
-    """A day left "writing" by a run that stopped goes back to picked, marked "not finished"."""
-    writing = [d for d in board["days"] if d["status"] == "writing"]
-    if not writing:
-        return board
+def recover(board: dict, now: str, live: tuple[str, ...] | set[str] = ()) -> dict:
+    """A day left "writing" by a run that stopped goes back to picked, marked "not finished". A day in `live`
+    has a job that is still in work, so it is left alone."""
+    writing = [d for d in board["days"] if d["status"] == "writing" and d["key"] not in live]
     doing = board["doing"]
+    if not writing and not doing["kind"]:
+        return board
+    # With no day being written, a "doing" that nobody has renewed for a long time is a run that stopped
+    # (planning, new ideas): it is cleared, so the board offers its buttons again.
     stale = not doing["kind"]
     if not stale and doing["since"] and now:
         try:
@@ -538,7 +544,7 @@ def recover(board: dict, now: str) -> dict:
         return board
     b = copy.deepcopy(board)
     for d in b["days"]:
-        if d["status"] == "writing":
+        if d["status"] == "writing" and d["key"] not in live:
             d["status"], d["note"] = "picked", "not finished"
     b["doing"] = {"kind": "", "day": "", "n": 0, "total": 0, "since": ""}
     return b
@@ -607,8 +613,9 @@ def view(board: dict, settings: dict, today: str, which: str) -> dict:
             continue
         d = by_key.get(key) or new_day(v["week"], key)
         d["date"] = day_date(v["week"], key, start)
-        if which == "this" and d["date"] <= today:
-            continue
+        d["today"] = d["date"] == today
+        if which == "this" and d["date"] < today:
+            continue  # a day that has gone by; today stays, it may still be posted
         days.append(d)
     v["days"] = days
     mix = {f: 0 for f in FUNNELS}

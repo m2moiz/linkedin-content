@@ -57,6 +57,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--n", type=int, default=0)
     p.add_argument("--total", type=int, default=0)
     p.add_argument("--week")
+    p = sub.add_parser("step")
+    p.add_argument("folder", type=Path)
+    p.add_argument("job", type=int)
+    p.add_argument("text", nargs="+")
+    p = sub.add_parser("trace", help="what the board did: actions, jobs with their steps and times, errors")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--last", type=int, default=60)
+    p.add_argument("--jobs", action="store_true", help="only the summary line of each finished job")
     p = sub.add_parser("take-journal")
     p.add_argument("folder", type=Path)
     p.add_argument("--week")
@@ -86,6 +94,15 @@ def main(argv: list[str] | None = None) -> int:
                                 "note": a.note, "week": a.week})
         elif a.cmd == "doing":
             out = send(folder, {"cmd": "doing", "kind": a.kind, "day": a.day, "n": a.n, "total": a.total, "week": a.week})
+        elif a.cmd == "step":
+            out = send(folder, {"cmd": "step", "job": a.job, "text": " ".join(a.text)})
+        elif a.cmd == "trace":
+            for r in store.read_trace(folder, 5000 if a.jobs else a.last):
+                if a.jobs and r.get("kind") != "job_end":
+                    continue
+                rest = " ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in r.items() if k not in ("t", "kind") and v not in ("", None, [], {}))
+                print(f"{r.get('t', '')[11:19]} {r.get('kind', ''):<12} {rest}")
+            return 0
         elif a.cmd == "take-journal":
             out = send(folder, {"cmd": "take_journal", "week": a.week})["journal"]
         else:

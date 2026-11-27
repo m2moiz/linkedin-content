@@ -13,9 +13,10 @@ var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'
 var READY = ['draft_ready', 'text_approved', 'visual_ready', 'ready', 'posted'];
 var GO = 'Saved. Type go in Claude to start.';
 var WAIT_MS = 4000;
+var OVERDUE_MS = 10 * 60 * 1000;  // after this long without an answer he may ask again
 
 var S = null;                 // the last state from the server
-var UI = { week: 'next', panel: '', open: {}, moving: {}, adding: {}, answering: {}, saved: false, offline: false, seen: {}, told: {}, switching: false };
+var UI = { week: 'next', panel: '', open: {}, moving: {}, adding: {}, answering: {}, saved: false, offline: false, seen: {}, told: {}, switching: false, skew: 0, said: {}, news: 0 };
 var es = null, retry = 0, lastAct = {}, focusId = '';
 
 /* ---------- small helpers ---------- */
@@ -29,24 +30,70 @@ function day(k) { return days().filter(function (d) { return d.key === k; })[0];
 function find(id) { var r = null; days().forEach(function (d) { d.ideas.forEach(function (i) { if (i.id === id) r = { d: d, i: i }; }); }); return r; }
 function pickOf(d) { return d.ideas.filter(function (i) { return i.state === 'picked'; })[0]; }
 function waiting(kind, k, id) { return ((S && S.waiting) || []).filter(function (w) { return w.kind === kind && (!k || w.day === k) && (!id || w.idea_id === id); })[0]; }
-function late(w) { return !w.taken && UI.seen[w.id] && Date.now() - UI.seen[w.id] >= WAIT_MS; }
+function busy() { return !!(S && S.doing && S.doing.kind); }
+/* Nobody has picked the ask up for a while and Claude is doing nothing: only then is he asked to type a word.
+   While Claude is busy with something else, the ask is simply waiting its turn. */
+function late(w) { return !busy() && !w.taken && UI.seen[w.id] && Date.now() - UI.seen[w.id] >= WAIT_MS; }
+function overdue(w) { return UI.seen[w.id] && Date.now() - UI.seen[w.id] >= OVERDUE_MS; }
+function turnWords(mine) { return busy() && !mine ? 'Waiting its turn. ' + doingWords(S.doing) + ' comes first.' : ''; }
 function pageUrl(p) { return '/page/' + String(p).split('/').map(encodeURIComponent).join('/') + '?t=' + T; }
 function toast(t) { var el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('on'); }, Math.max(2800, Math.min(7000, t.length * 60))); }
 
+/* ---------- jobs: what was asked of Claude and how far each ask is ---------- */
+function jobOf(d) { return waiting('write_drafts', d.key); }
+function failedOf(kind, k, id) { return ((S && S.failed) || []).filter(function (f) { return f.kind === kind && (!k || f.day === k) && (!id || f.idea_id === id); })[0]; }
+function jobName(j) {
+  var day = NAMES[j.day] || '';
+  if (j.kind === 'write_drafts') return day ? day + "'s post" : 'Your posts';
+  if (j.kind === 'more_ideas') return 'Three other ideas' + (day ? ' for ' + day : '');
+  if (j.kind === 'change_idea') return 'A changed idea' + (day ? ' on ' + day : '');
+  if (j.kind === 'plan_week') return 'Your week plan';
+  if (j.kind === 'link_folder') return 'Linking a folder';
+  if (j.kind === 'page_says') return 'Your note from a post page';
+  return 'A job';
+}
+function ms(iso) { var t = Date.parse(iso); return isNaN(t) ? 0 : t; }
+function sinceWords(iso) {
+  var from = ms(iso); if (!from) return '';
+  var s = Math.max(0, Math.round((Date.now() - UI.skew - from) / 1000));
+  return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min' + (s < 600 && s % 60 ? ' ' + (s % 60) + ' s' : '');
+}
+/* The time a job has been running, kept moving by a timer without redrawing the board. */
+function clock(iso) { return iso ? '<span class="tick" data-since="' + esc(iso) + '">' + sinceWords(iso) + '</span>' : ''; }
+var OKAY = 'Needs your OK in the Claude window';
+function jobLine(j) {
+  if (j.asking) return '<b class="ask">' + OKAY + '</b> · ' + clock(j.started_at);
+  if (j.state === 'running') return (j.step ? esc(j.step.charAt(0).toUpperCase() + j.step.slice(1)) : 'Started') + ' · ' + clock(j.started_at);
+  var ahead = aheadCount();
+  return j.taken ? (ahead ? 'Waiting its turn, ' + ahead + ' in work before it' : 'Starting…') : 'Asked ' + clock(j.queued_at) + ' ago';
+}
+function aheadCount() { return ((S && S.waiting) || []).filter(function (w) { return w.state === 'running'; }).length; }
+function workHtml() {
+  var jobs = (S.waiting || []).slice().sort(function (a, b) { return (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1) || a.id - b.id; });
+  if (!jobs.length) return '';
+  return '<ul class="work" id="work" aria-label="What Claude is working on">' + jobs.map(function (j) {
+    return '<li class="' + j.state + (j.asking ? ' asking' : '') + '" id="job-' + j.id + '"><i></i><b>' + esc(jobName(j)) + '</b><span>' + jobLine(j) + '</span>' +
+      (j.state === 'queued' ? '<button class="lk" data-a="canceljob" data-id="' + j.id + '">Take it back</button>' : '') + '</li>';
+  }).join('') + '</ul>';
+}
+
 function stateOf(d) {
-  var s = d.status;
+  var s = d.status, job = jobOf(d);
   if (s === 'posted') return ['ready', 'Posted'];
   if (s === 'ready') return ['ready', 'Ready to post'];
   if (s === 'visual_ready') return ['ready', 'Visual ready'];
   if (s === 'text_approved') return ['ready', 'Text approved'];
   if (s === 'draft_ready') return ['ready', 'Draft ready'];
-  if (s === 'writing') return ['work', 'Writing…'];
+  if (s === 'writing' || (job && job.state === 'running')) return ['work', 'Writing…'];
+  if (job) return ['work', 'Waiting its turn'];
+  if (failedOf('write_drafts', d.key)) return ['picked', 'Not finished'];
   if (waiting('more_ideas', d.key)) return ['work', 'New ideas…'];
   if (pickOf(d)) return ['picked', d.note === 'not finished' ? 'Not finished' : 'Picked'];
   return ['', 'To pick'];
 }
 function bandOf(d) {
-  var s = d.status;
+  var s = d.status, job = jobOf(d);
+  if (job && s !== 'writing') return job.state === 'running' ? 'Your pick · writing…' : 'Your pick · waiting its turn';
   if (s === 'posted') return 'Posted';
   if (s === 'ready') return 'Your pick · ready to post';
   if (s === 'visual_ready') return 'Your pick · visual ready';
@@ -67,8 +114,11 @@ function doingWords(d) {
   return base + (d.day && NAMES[d.day] ? ': ' + NAMES[d.day] : '') + (d.total ? ', ' + d.n + ' of ' + d.total : '');
 }
 function status() {
-  var w = (S.waiting || []);
+  var w = (S.waiting || []), run = w.filter(function (j) { return j.state === 'running'; });
+  if (w.some(function (j) { return j.asking; })) return { busy: false, go: true, text: 'Claude needs your OK in its window before it can go on' };
+  if (run.length > 1) return { busy: true, text: 'Claude is working on ' + run.length + ' things' };
   if (S.doing && S.doing.kind) return { busy: true, text: doingWords(S.doing) };
+  if (run.length === 1) return { busy: true, text: 'Claude is working on ' + jobName(run[0]).replace(/^[A-Z]/, function (c) { return run[0].kind === 'write_drafts' ? c : c.toLowerCase(); }) };
   if (w.some(late)) return { busy: false, go: true, text: GO };
   if (w.length) return { busy: true, text: 'Claude is starting…' };
   return { busy: false, text: 'Claude is waiting for you' };
@@ -76,7 +126,7 @@ function status() {
 
 /* ---------- drawing ---------- */
 function cardHtml(d, i) {
-  var picked = i.state === 'picked', any = !!pickOf(d), work = d.status === 'writing', id = esc(i.id), dis = work ? ' disabled' : '';
+  var job = jobOf(d), picked = i.state === 'picked', any = !!pickOf(d), work = d.status === 'writing' || !!job, id = esc(i.id), dis = work ? ' disabled' : '';
   if (any && !picked) return '<div class="alt" id="c' + id + '"><span>' + esc(i.hook) + '</span><button class="b b-quiet" id="pick-' + id + '" data-a="pick" data-id="' + id + '"' + dis + '>Pick this instead</button></div>';
   var isReady = picked && READY.indexOf(d.status) >= 0;
   var h = '<article class="card' + (picked ? ' picked' : '') + (isReady ? ' ready' : '') + '" id="c' + id + '" data-id="' + id + '">';
@@ -94,11 +144,14 @@ function cardHtml(d, i) {
   else if (i.needs) h += '<div class="needs">' + esc(i.needs) + '<button class="b b-std" id="answer-' + id + '" data-a="answer" data-id="' + id + '">Answer</button></div>';
   if (open) {
     h += '<div class="more"><span class="why">' + esc(i.why) + '</span>' + (i.why_now ? '<b>Why now</b>' + esc(i.why_now) : '') + (i.you_add ? '<b>What you add</b>' + esc(i.you_add) : '');
-    if (waiting('change_idea', null, i.id)) h += '<div class="loading chg">Claude is changing this idea…<div class="prog"><b></b></div></div>';
+    var chw = waiting('change_idea', null, i.id);
+    if (chw && !overdue(chw)) h += '<div class="loading chg">' + (turnWords(/chang/.test(S.doing.kind)) || 'Claude is changing this idea…') + '<div class="prog"><b></b></div></div>';
     else h += '<div class="chg"><textarea id="chg-' + id + '" aria-label="Tell Claude how to change this idea" placeholder="Change this idea: tell Claude how" maxlength="2000"' + dis + '></textarea><button class="b b-std" data-a="change" data-id="' + id + '"' + dis + '>Change this idea</button></div>';
     h += '</div>';
   }
-  if (work && picked) h += '<div class="prog"><b></b></div>';
+  if (work && picked) h += '<div class="jobline" id="jobline-' + d.key + '">' + (job ? jobLine(job) : 'Writing…') + '</div><div class="prog"><b></b></div>';
+  var lost = picked && !work ? failedOf('write_drafts', d.key) : null;
+  if (lost) h += '<div class="failed" id="failed-' + d.key + '" role="alert"><b>This post did not finish.</b> ' + esc(lost.why || '') + ' <button class="b b-std" data-a="retryjob" data-id="' + lost.id + '">Try again</button></div>';
   if (UI.moving[i.id]) {
     h += '<div class="movebox"><span>Move this to</span>' + days().filter(function (x) { return x.key !== d.key; }).map(function (x) { return '<button class="b b-std" data-a="moveto" data-id="' + id + '" data-k="' + x.key + '">' + NAMES[x.key].slice(0, 3) + ' ' + dayNum(x) + '</button>'; }).join('') + '<button class="b b-quiet" data-a="move" data-id="' + id + '">Cancel</button></div>';
   } else if (picked) {
@@ -112,13 +165,15 @@ function cardHtml(d, i) {
   return h + '</article>';
 }
 function laneHtml(d) {
-  var st = stateOf(d), w = NAMES[d.key], work = d.status === 'writing', loading = waiting('more_ideas', d.key);
-  var h = '<section class="lane" id="lane-' + d.key + '" data-k="' + d.key + '" aria-label="' + w + ' ' + dayNum(d) + '"><div class="lane-head"><span class="d">' + dayNum(d) + '</span><span class="w">' + w + '</span><span class="st ' + st[0] + '">' + st[1] + '</span></div>' + (d.theme ? '<p class="theme">' + esc(d.theme) + '</p>' : '');
+  var st = stateOf(d), w = NAMES[d.key], work = d.status === 'writing' || !!jobOf(d), loading = waiting('more_ideas', d.key), lostIdeas = failedOf('more_ideas', d.key);
+  var h = '<section class="lane' + (d.today ? ' today' : '') + '" id="lane-' + d.key + '" data-k="' + d.key + '" aria-label="' + w + ' ' + dayNum(d) + (d.today ? ', today' : '') + '"><div class="lane-head"><span class="d">' + dayNum(d) + '</span><span class="w">' + w + (d.today ? ' <span class="now">Today</span>' : '') + '</span><span class="st ' + st[0] + '">' + st[1] + '</span></div>' + (d.theme ? '<p class="theme">' + esc(d.theme) + '</p>' : '');
   if (UI.adding[d.key]) h += '<div class="addbox"><textarea id="add-' + d.key + '" placeholder="For example: feature my webinar" data-add="' + d.key + '" aria-label="Your idea for ' + w + '" maxlength="2000"></textarea><div class="acts"><button class="b b-primary" data-a="saveadd" data-k="' + d.key + '">Add it to ' + w + '</button><button class="b b-quiet" data-a="add" data-k="' + d.key + '">Cancel</button></div></div>';
   else h += '<button class="b b-quiet own" id="own-' + d.key + '" data-a="add" data-k="' + d.key + '"' + (work ? ' disabled' : '') + '>+ My own idea</button>';
   h += '<div class="stack" id="stack-' + d.key + '" data-k="' + d.key + '">' + d.ideas.filter(function (i) { return i.state === 'picked'; }).concat(d.ideas.filter(function (i) { return i.state !== 'picked'; })).map(function (i) { return cardHtml(d, i); }).join('') + '</div>';
   if (!d.ideas.length && !loading) h += '<p class="none">No ideas yet. Add your own, or ask for three.</p>';
-  if (loading) h += '<div class="loading">' + (late(loading) ? GO : 'Claude is writing three other ideas…') + '<div class="prog"><b></b></div></div>';
+  if (loading && overdue(loading)) { h += '<p class="none">No answer yet for three other ideas. You can ask again.</p>'; loading = null; }
+  if (!loading && lostIdeas) h += '<div class="failed" role="alert"><b>No new ideas arrived.</b> ' + esc(lostIdeas.why || '') + '</div>';
+  if (loading) h += '<div class="loading" id="loading-' + d.key + '">' + (late(loading) ? GO : loading.state === 'running' ? 'Claude is writing three other ideas… ' + clock(loading.started_at) : loading.taken && aheadCount() ? jobLine(loading) : 'Claude is writing three other ideas…') + '<div class="prog"><b></b></div></div>';
   else h += '<button class="b b-quiet more3" id="more-' + d.key + '" data-a="more" data-k="' + d.key + '"' + (work ? ' disabled' : '') + '>↻ Three other ideas</button>';
   return h + '</section>';
 }
@@ -185,14 +240,15 @@ function headHtml(ds, full) {
     var todo = ds.filter(function (d) { return d.status === 'picked' && pickOf(d); }).length;
     var writing = ds.some(function (d) { return d.status === 'writing'; }) || (S.doing && /writ|draft/.test(S.doing.kind));
     var firstReady = ds.filter(function (d) { return READY.indexOf(d.status) >= 0 && d.status !== 'posted' && pickOf(d) && d.page; })[0];
-    var main = writing ? '<button class="b b-lg b-primary" id="main" disabled>Writing…</button>' :
-      waiting('write_drafts') ? '<button class="b b-lg b-primary" id="main" disabled>' + (st.go ? 'Waiting for Claude' : 'Starting…') + '</button>' :
-      todo > 0 ? '<button class="b b-lg b-primary" id="main" data-a="prepare">Write my drafts (' + todo + ')</button>' :
+    todo = ds.filter(function (d) { return d.status === 'picked' && pickOf(d) && !jobOf(d); }).length;
+    var main = todo > 0 ? '<button class="b b-lg b-primary" id="main" data-a="prepare">Write my drafts (' + todo + ')</button>' :
+      writing || waiting('write_drafts') ? '<button class="b b-lg b-primary" id="main" disabled title="The posts you picked are being written">Writing…</button>' :
       firstReady ? '<a class="b b-lg b-ready" id="main" href="' + esc(pageUrl(firstReady.page)) + '">Read ' + NAMES[firstReady.key] + '\'s draft</a>' :
       '<button class="b b-lg b-primary" id="main" disabled title="Pick an idea first">Write my drafts</button>';
     h += '<div class="bar-2"><p class="doing' + (st.busy ? ' busy' : '') + (st.go ? ' go' : '') + '" id="doing"><i></i>' + esc(st.text) + '</p>' + (st.busy ? '<p class="keep">Keep Claude open. You can do other things.</p>' : mixLine(n)) + '<span class="sp"></span>' +
       (!writing && ds.some(function (d) { return !pickOf(d) && d.ideas.length && d.status !== 'writing'; }) ? '<button class="b b-quiet" id="recs" data-a="recs">Pick the recommended ones</button>' : '') +
       '<p class="count">' + (n ? n + ' post' + (n > 1 ? 's' : '') + ' picked' : 'Nothing picked yet') + (ready ? ', ' + ready + ' ready to read' : '') + (UI.saved ? ' · <b>Saved ✓</b>' : '') + '</p>' + main + '</div>';
+    h += workHtml();
     h += '<nav class="strip" aria-label="Days">' + ds.map(function (d) { var s = stateOf(d); return '<button class="b b-quiet" id="jump-' + d.key + '" data-a="jump" data-k="' + d.key + '"><span class="dot ' + s[0] + '"></span>' + NAMES[d.key].slice(0, 3) + ' ' + dayNum(d) + ' · ' + s[1] + '</button>'; }).join('') + '</nav>';
   }
   if (S.radar && S.radar.warn) h += '<div class="warn" id="radar-warn"><span><b>Your Radar digest is ' + S.radar.age_days + ' days old.</b> These ideas may miss this week\'s news.</span><button class="b b-std" data-a="radar" data-k="run">Run my Radar first</button><button class="b b-quiet" id="radar-ok" data-a="radar" data-k="ok">Carry on</button></div>';
@@ -209,6 +265,8 @@ function emptyHtml(ds) {
   return h + '</div>';
 }
 function render() {
+  /* A redraw in the middle of a drag would drop the card he is holding. It waits until he lets go. */
+  if (UI.dragging) { UI.redraw = true; return; }
   if (!S) { if (UI.offline) morph($('#board'), '<div class="empty"><div class="note amber" id="offline" role="alert"><b>The board is not connected.</b> Your picks are saved. Press "Open the week board" above the prompt.</div></div>'); return; }
   var ds = days(), np = S.not_picked || [];
   var blank = !ds.length || !ds.some(function (d) { return d.ideas.length; });
@@ -218,13 +276,18 @@ function render() {
   if (np.length && !blank) h += '<details class="np" id="np" open><summary>Ideas you did not pick (' + np.length + ')</summary><ul>' + np.map(function (x, n) { return '<li><span>' + esc(x.idea.hook) + '</span><button class="b b-quiet" data-a="putback" data-id="' + n + '">Put back on ' + (NAMES[x.day] || 'the board') + '</button></li>'; }).join('') + '</ul></details>';
   /* The drawing leaves the text of the element that has the focus as it was, so a pressed button would keep
      its old label ("Why this?" where it should read "Hide"). The focus is taken off and given back after. */
+  /* The drawing also empties a text box that does not hold the focus. What he typed is kept by the box's id. */
+  var typed = {};
+  $$('#board textarea').forEach(function (t) { if (t.id && t.value) typed[t.id] = t.value; });
   var had = document.activeElement;
   if (had && had.tagName === 'BUTTON' && had.id && $('#board').contains(had)) { if (!focusId) focusId = had.id; had.blur(); }
   morph($('#board'), h);
+  Object.keys(typed).forEach(function (id) { var t = document.getElementById(id); if (t && !t.value) t.value = typed[id]; });
   $$('#board .stack').forEach(function (el) {
     if (el._s || !window.Sortable) return;
     el._s = Sortable.create(el, { group: 'days', animation: 150, forceFallback: true, fallbackTolerance: 4, draggable: '.card', filter: 'button,a,textarea', preventOnFilter: false, ghostClass: 'sortable-ghost', dragClass: 'sortable-drag',
-      onEnd: function (e) { var id = e.item.dataset.id, k = e.to.dataset.k; if (e.to !== e.from) moveTo(id, k); else render(); } });
+      onStart: function () { UI.dragging = true; },
+      onEnd: function (e) { var id = e.item.dataset.id, k = e.to.dataset.k; UI.dragging = false; UI.redraw = false; if (e.to !== e.from) moveTo(id, k); else render(); } });
   });
   ((S.waiting) || []).forEach(function (w) { if (late(w) && !UI.told[w.id]) { UI.told[w.id] = 1; toast(GO); } });
   if (focusId) { var f = document.getElementById(focusId); if (f) f.focus({ preventScroll: true }); focusId = ''; }
@@ -238,7 +301,30 @@ function api(path, body) {
   });
 }
 function see(id) { if (!UI.seen[id]) { UI.seen[id] = Date.now(); setTimeout(render, WAIT_MS + 60); } }
+/* A job that has ended is said once: a few words, the title of the tab, and a short sound. */
+function announce(before, now) {
+  if (!before || before.week !== now.week) return;
+  var open = {}, lost = {};
+  (now.waiting || []).forEach(function (j) { open[j.id] = 1; });
+  (now.failed || []).forEach(function (j) { lost[j.id] = 1; });
+  (before.waiting || []).forEach(function (j) {
+    if (open[j.id] || UI.said[j.id] || j.kind === 'link_folder') return;
+    UI.said[j.id] = 1;
+    var name = jobName(j);
+    if (lost[j.id]) { toast(name + ' did not finish. You can try again.'); return; }
+    var mine = (now.days || []).filter(function (d) { return d.key === j.day; })[0];
+    if (j.kind === 'write_drafts' && !(mine && READY.indexOf(mine.status) >= 0)) return;
+    toast(j.kind === 'write_drafts' ? name + ' is ready to read.' : j.kind === 'plan_week' ? 'Your week plan is here.' : name + ': done.');
+    UI.news += 1; document.title = '(' + UI.news + ') Week board';
+    try {
+      var A = window.AudioContext || window.webkitAudioContext, a = new A(), o = a.createOscillator(), g = a.createGain();
+      o.frequency.value = 660; g.gain.value = 0.04; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.18);
+    } catch (e) { /* no sound is fine */ }
+  });
+}
 function setState(s) {
+  UI.skew = s.now ? Date.now() - ms(s.now) : 0;
+  announce(S, s);
   S = s; UI.switching = false;
   (s.waiting || []).forEach(function (w) { see(w.id); });
   render();
@@ -298,6 +384,8 @@ function act(a, id, k) {
   else if (a === 'missmove') { UI.moving['missed-' + k] = !UI.moving['missed-' + k]; focusId = 'missed-move-' + k; }
   else if (a === 'missto') { var to = day(k); send({ type: 'move', idea_id: id, to_day: k }, 'Moved to ' + NAMES[k] + (to ? ' ' + dayNum(to) : '') + '. Saved.'); return; }
   else if (a === 'missdrop') { UI.moving['missed-' + k] = false; send({ type: 'unpick', day: k }, NAMES[k] + ': dropped. Saved.'); return; }
+  else if (a === 'retryjob') { send({ type: 'retry_job', id: +id }, 'Asked again. Saved.'); return; }
+  else if (a === 'canceljob') { send({ type: 'cancel_job', id: +id }, 'Taken back.'); return; }
   else if (a === 'linkfolder') { send({ type: 'link_folder' }, 'Claude will ask you for the folder in the chat.'); return; }
   else if (a === 'add') { UI.adding[k] = !UI.adding[k]; focusId = UI.adding[k] ? 'add-' + k : 'own-' + k; }
   else if (a === 'saveadd') {
@@ -355,5 +443,12 @@ $('#board').addEventListener('keydown', function (e) {
   else if (t.id && t.id.indexOf('chg-') === 0) { e.preventDefault(); act('change', t.id.slice(4)); }
 });
 window.addEventListener('pageshow', function (e) { if (e.persisted) connect(); });
+/* A script error on the page is sent to the board's trace, so a failure he saw can be found afterwards. */
+function tellError(message, where) { try { api('/log', { from: 'page', message: String(message).slice(0, 400), where: String(where || '').slice(0, 200) }); } catch (e) { /* nothing more to do */ } }
+window.addEventListener('error', function (e) { tellError(e.message, (e.filename || '').split('/').pop() + ':' + e.lineno); });
+window.addEventListener('unhandledrejection', function (e) { tellError((e.reason && e.reason.message) || e.reason, 'promise'); });
+/* Running times move every second; the board itself is redrawn only when something changes. */
+setInterval(function () { $$('#board .tick').forEach(function (t) { t.textContent = sinceWords(t.getAttribute('data-since')); }); }, 1000);
+window.addEventListener('focus', function () { UI.news = 0; document.title = 'Week board'; });
 connect();
 })();

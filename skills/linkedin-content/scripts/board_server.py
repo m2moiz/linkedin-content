@@ -50,14 +50,29 @@ def plugin_version() -> str:
         return state.VERSION
 
 
+ACTIVE = ("queued", "running")
+QUIET_MINUTES = 10  # a running job with no report for this long counts as stopped
+JOB_BLANK = {"id": 0, "kind": "", "day": "", "idea_id": "", "text": "", "week": "", "page": "", "state": "queued", "step": "",
+             "queued_at": "", "started_at": "", "beat_at": "", "ended_at": "", "why": "", "taken": False,
+             "steps": [], "tools": {}, "tokens": 0, "asking": False}
+
+
+def _seconds(start: str, end: str) -> float | None:
+    try:
+        return round((dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds(), 1)
+    except (TypeError, ValueError):
+        return None
+
+
 class Desk:
     """One LinkedIn folder: load, ask the rules, save, tell the page. The only writer while the server runs."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.lock = threading.RLock()
-        self.events: list[dict] = []
-        self.waiting: list[dict] = []
+        # Every ask for Claude is a job: queued, running, done, failed or cancelled. Kept on disk, so a server
+        # that starts again still knows what was asked. The newest 300 are kept.
+        self.events: list[dict] = [dict(JOB_BLANK, **j) for j in store.read_jobs(folder)]
         self.listeners: list[queue.Queue] = []
         self.version = plugin_version()
 
@@ -99,7 +114,8 @@ class Desk:
                 board = state.empty_board(monday)
         elif isinstance(board.get("schema"), int) and board["schema"] > state.SCHEMA:
             return board, ["This week was saved by a newer version of LinkedIn content. It is shown read-only."], False
-        return state.recover(board, self.now()), problems, True
+        live = {e["day"] for e in self.waiting if e["kind"] == "write_drafts" and e["week"] == monday}
+        return state.recover(board, self.now(), live), problems, True
 
     # ----- what the page draws -----
     def state(self, which: object) -> dict:
@@ -107,6 +123,7 @@ class Desk:
             if which == "active":  # the week Claude last worked on, for a post page that does not know its week
                 which = ""
             monday = self.monday(which)
+            self._drop_dead()
             board, problems, writable = self.load(monday)
             today = self.today()
             settings = self.settings()
@@ -127,7 +144,8 @@ class Desk:
                                  and not (settings["radar_ok_until"] and today <= settings["radar_ok_until"]))
             v.update({"which": which if which in ("this", "next") else monday, "radar": radar,
                       "sources": store.sources(self.folder), "problems": problems, "read_only": not writable,
-                      "waiting": [w for w in self.waiting if w["week"] == monday], "version": self.version,
+                      "waiting": [self._public(w) for w in self.waiting if w["week"] == monday],
+                      "failed": [self._public(e) for e in self._failed(monday)], "now": self.now(), "version": self.version,
                       "this_monday": state.monday_for(today, settings["week_start"], "this"),
                       "next_monday": state.monday_for(today, settings["week_start"], "next")})
             return v
@@ -150,21 +168,131 @@ class Desk:
             raise state.Refused(problems[0] if problems else "This week cannot be changed.")
         return board
 
+    @property
+    def waiting(self) -> list[dict]:
+        return [e for e in self.events if e["state"] in ACTIVE]
+
+    @staticmethod
+    def _public(e: dict) -> dict:
+        return {k: e[k] for k in ("id", "kind", "day", "idea_id", "taken", "state", "step", "queued_at", "started_at", "beat_at", "why", "asking")}
+
+    def _failed(self, monday: str) -> list[dict]:
+        """Jobs of this week that failed and were not asked for again since."""
+        out = []
+        for e in self.events:
+            if e["week"] == monday and e["state"] == "failed" and e["kind"] != "page_says":
+                same = [x for x in self.events if x["id"] > e["id"] and (x["kind"], x["day"], x["idea_id"], x["week"]) == (e["kind"], e["day"], e["idea_id"], monday)]
+                if not same:
+                    out.append(e)
+        return out
+
+    def _save_jobs(self) -> None:
+        self.events = self.events[-300:]
+        store.write_jobs(self.folder, self.events)
+
     def _event(self, kind: str, monday: str, day: str = "", idea_id: str = "", text: str = "", page: str = "") -> int:
-        eid = len(self.events) + 1
-        self.events.append({"id": eid, "kind": kind, "day": day, "idea_id": idea_id, "text": text, "week": monday,
-                            "page": page})
+        now = self.now()
         if kind != "page_says":
-            self.waiting.append({"id": eid, "kind": kind, "day": day, "idea_id": idea_id, "week": monday,
-                                 "taken": False})
+            for e in self.events:  # asking again for the same thing replaces an ask that has not started
+                if e["state"] == "queued" and (e["kind"], e["day"], e["idea_id"], e["week"]) == (kind, day, idea_id, monday):
+                    e["state"], e["ended_at"], e["why"] = "cancelled", now, "asked again"
+        eid = max((e["id"] for e in self.events), default=0) + 1
+        self.events.append(dict(JOB_BLANK, id=eid, kind=kind, day=day, idea_id=idea_id, text=text, week=monday, page=page, queued_at=now,
+                                steps=[], tools={}))
+        self._save_jobs()
+        store.trace(self.folder, "job", id=eid, job=kind, day=day, idea=idea_id, week=monday, state="queued")
         store.log(self.folder, "event", kind, day or "-", self.version)
         return eid
 
     def _done(self, monday: str, test) -> None:
-        self.waiting = [w for w in self.waiting if not (w["week"] == monday and test(w))]
+        """What Claude wrote to the board answers these jobs."""
+        now, changed = self.now(), False
+        for e in self.waiting:
+            if e["week"] == monday and test(e):
+                e["state"], e["ended_at"], changed = "done", now, True
+                self._trace_end(e)
+        if changed:
+            self._save_jobs()
+
+    def _trace_end(self, e: dict) -> None:
+        """The whole of one job in one line: how long it waited and ran, each step with its seconds, its tool calls."""
+        marks = e["steps"] + [{"name": "", "at": e["ended_at"]}]
+        store.trace(self.folder, "job_end", id=e["id"], job=e["kind"], day=e["day"], idea=e["idea_id"], week=e["week"], state=e["state"],
+                    why=e["why"], wait_s=_seconds(e["queued_at"], e["started_at"] or e["ended_at"]),
+                    run_s=_seconds(e["started_at"], e["ended_at"]) if e["started_at"] else None,
+                    steps=[[a["name"], _seconds(a["at"], b["at"])] for a, b in zip(marks, marks[1:])],
+                    tools=e["tools"], tool_calls=sum(e["tools"].values()), tokens=e["tokens"])
+
+    def _end(self, e: dict, how: str, why: str, now: str) -> None:
+        """A runner says a job ended. The board decides whether its work arrived."""
+        if how == "done" and e["kind"] in ("plan_week", "more_ideas", "change_idea"):
+            how, why = "failed", why or "It ended without an answer on the board."  # an answer would have ended the job already
+        if e["kind"] == "write_drafts" and e["day"]:
+            board, _, writable = self.load(e["week"])
+            day = next((d for d in board["days"] if d["key"] == e["day"]), None)
+            if day is not None and day["status"] in ("picked", "writing"):
+                how, why = "failed", why or "It stopped before the draft was ready."
+                if writable and day["status"] == "writing":
+                    day["status"], day["note"] = "picked", "not finished"
+                    store.write_board(self.folder, board)
+        e["state"], e["ended_at"], e["why"], e["asking"] = how, now, why, False
+        self._trace_end(e)
+
+    def job(self, body: object) -> dict:
+        """A runner's report on one job: {"id", "state": running|done|failed, "step", "why"}. Any report is a sign of life."""
+        if not isinstance(body, dict) or not isinstance(body.get("id"), int) or isinstance(body.get("id"), bool) or set(body) - {"id", "state", "step", "why", "tools", "tokens", "asking"}:
+            raise state.Refused("A job report is {\"id\": <number>, \"state\", \"step\", \"why\"}.")
+        want = body.get("state")
+        if want not in (None, "running", "done", "failed"):
+            raise state.Refused("A job is reported as running, done or failed.")
+        with self.lock:
+            e = next((x for x in self.events if x["id"] == body["id"]), None)
+            if e is None:
+                raise state.Refused("The board knows no job with that number.")
+            if e["state"] not in ACTIVE:
+                return {"ok": False, "state": e["state"], "why": f"That job is already {e['state']}."}
+            now = self.now()
+            e["beat_at"] = now
+            if isinstance(body.get("step"), str) and body["step"].strip() and " ".join(body["step"].split())[:80] != e["step"]:
+                e["step"] = " ".join(body["step"].split())[:80]
+                e["steps"].append({"name": e["step"], "at": now})
+                store.trace(self.folder, "step", id=e["id"], job=e["kind"], day=e["day"], step=e["step"])
+            if isinstance(body.get("tools"), dict):  # tool calls since the last report, by tool name
+                for name, n in list(body["tools"].items())[:40]:
+                    if isinstance(name, str) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10000:
+                        e["tools"][name[:60]] = e["tools"].get(name[:60], 0) + n
+            if isinstance(body.get("asking"), bool) and body["asking"] != e["asking"]:
+                e["asking"] = body["asking"]  # stopped at a permission question in the Claude window, or past it
+                store.trace(self.folder, "ask" if e["asking"] else "ask_over", id=e["id"], job=e["kind"], day=e["day"])
+            if isinstance(body.get("tokens"), int) and not isinstance(body["tokens"], bool) and body["tokens"] >= 0:
+                e["tokens"] = body["tokens"]
+            if want == "running" and e["state"] == "queued":
+                e["state"], e["started_at"] = "running", now
+                store.trace(self.folder, "job", id=e["id"], job=e["kind"], day=e["day"], state="running", wait_s=_seconds(e["queued_at"], now))
+            elif want in ("done", "failed"):
+                self._end(e, want, " ".join(str(body.get("why") or "").split())[:200], now)
+            self._save_jobs()
+            store.log(self.folder, "job", str(e["id"]), e["state"], self.version)
+            self.tell()
+            return {"ok": True, "state": e["state"]}
+
+    def _drop_dead(self) -> None:
+        """A running job that has shown no sign of life for a long time has stopped: it is failed, so he can try again."""
+        now, changed = self.now(), False
+        for e in self.waiting:
+            quiet = _seconds(e["beat_at"] or e["started_at"], now) if e["state"] == "running" else None
+            if quiet is not None and quiet > QUIET_MINUTES * 60:
+                self._end(e, "failed", f"No sign of life for {QUIET_MINUTES} minutes.", now)
+                changed = True
+        if changed:
+            self._save_jobs()
+
+    def _day_busy(self, monday: str, key: str) -> bool:
+        return any(e["kind"] == "write_drafts" and e["week"] == monday and e["day"] == key for e in self.waiting)
 
     # ----- the page's actions -----
     def act(self, action: object) -> dict:
+        began = time.perf_counter()
         with self.lock:
             try:
                 a = dict(state.check_action(action))
@@ -179,17 +307,44 @@ class Desk:
                 else:
                     a.pop("week", None)
                 shown = [d["key"] for d in state.view(board, settings, today, which if which == "this" else monday)["days"]]
+                # A day whose post is being written, or is waiting to be, keeps its pick and its ideas until that ends.
+                if kind in ("pick", "unpick", "move", "own_idea", "more_ideas", "change_idea"):
+                    home = next((d["key"] for d in board["days"] for i in d["ideas"] if i["id"] == a.get("idea_id")), "")
+                    for key in {a.get("day"), a.get("to_day"), home} - {None, ""}:
+                        if self._day_busy(monday, key):
+                            raise state.Refused(f"{state.NAMES.get(key, key)}'s post is being written. Wait until it has finished.")
+                target = next((e for e in self.events if e["id"] == a.get("id")), None) if kind in ("retry_job", "cancel_job") else None
+                if kind == "retry_job" and (target is None or target["state"] != "failed"):
+                    raise state.Refused("There is nothing to try again there. Reload the page.")
+                if kind == "cancel_job" and (target is None or target["state"] != "queued"):
+                    raise state.Refused("That has already started, so it cannot be taken back here.")
                 new = state.apply(board, a, now, shown)
+                todo = [d for d in new["days"] if d["key"] in shown and d["status"] == "picked" and not self._day_busy(monday, d["key"])] if kind == "write_drafts" else []
+                if kind == "write_drafts" and not todo:
+                    raise state.Refused("Everything you picked is already being written.")
                 if kind in state.SETTINGS_ACTIONS:
                     store.write_settings(self.folder, state.apply_settings(settings, a, today))
             except state.Refused as e:
                 store.log(self.folder, "refused", str((action or {}).get("type", "?") if isinstance(action, dict) else "?")[:40],
                           "-", self.version)
+                store.trace(self.folder, "refused", type=str((action or {}).get("type", "?") if isinstance(action, dict) else "?")[:40], why=str(e)[:200])
                 raise e
             store.write_board(self.folder, new)
             store.log(self.folder, "action", kind, str(a.get("day") or a.get("to_day") or a.get("idea_id") or "-"), self.version)
+            store.trace(self.folder, "action", type=kind, day=str(a.get("day") or a.get("to_day") or ""), idea=str(a.get("idea_id") or ""), week=monday,
+                        ms=round((time.perf_counter() - began) * 1000, 1))
             out: dict = {"ok": True}
-            if kind in state.EVENT_KINDS:
+            if kind == "write_drafts":  # one job for each day, so the days can be written side by side
+                store.write_active(self.folder, monday)
+                out["event_ids"] = [self._event(kind, monday, d["key"], state.pick_of(d)["id"]) for d in todo]
+                out["event_id"] = out["event_ids"][0]
+            elif kind == "retry_job":
+                out["event_id"] = self._event(target["kind"], target["week"], target["day"], target["idea_id"], target["text"], target["page"])
+            elif kind == "cancel_job":
+                target["state"], target["ended_at"], target["why"] = "cancelled", now, "taken back"
+                self._trace_end(target)
+                self._save_jobs()
+            elif kind in state.EVENT_KINDS:
                 day, idea_id, text = a.get("day", ""), a.get("idea_id", ""), ""
                 if kind == "change_idea":
                     text = a["text"]
@@ -224,6 +379,7 @@ class Desk:
             for w in fresh:
                 w["taken"] = True
             if fresh:
+                self._save_jobs()
                 self.tell()
             return out
 
@@ -232,6 +388,18 @@ class Desk:
         if not isinstance(cmd, dict) or not isinstance(cmd.get("cmd"), str):
             raise state.Refused("The command has no name.")
         name = cmd["cmd"]
+        began = time.perf_counter()
+        try:
+            out = self._cli(name, cmd)
+        except state.Refused as e:
+            store.trace(self.folder, "cli_refused", cmd=name, why=str(e)[:200])
+            raise
+        if name not in ("state", "step"):
+            store.trace(self.folder, "cli", cmd=name, day=str(cmd.get("day") or ""), status=str(cmd.get("status") or cmd.get("kind") or ""),
+                        ms=round((time.perf_counter() - began) * 1000, 1))
+        return out
+
+    def _cli(self, name: str, cmd: dict) -> dict:
         with self.lock:
             now = self.now()
             if name == "put_ideas":
@@ -260,18 +428,32 @@ class Desk:
                     new = state.set_status(board, cmd.get("day", ""), cmd.get("status", ""), post_dir, cmd.get("note"), now)
                     if post_dir is not None and not (self.folder / post_dir).is_dir():
                         raise state.Refused(f"There is no folder {post_dir} in the LinkedIn folder.")
-                    self._done(monday, lambda w: w["kind"] == "write_drafts")
+                    # A day that has its draft ends that day's job; a day that starts being written is a sign of life.
+                    key, status = cmd.get("day", ""), cmd.get("status", "")
+                    if status in state.AFTER_WRITING:
+                        self._done(monday, lambda w: w["kind"] == "write_drafts" and w["day"] in (key, ""))
+                    for w in self.waiting:
+                        if w["kind"] == "write_drafts" and w["week"] == monday and w["day"] == key:
+                            w["beat_at"] = now
+                            if w["state"] == "queued":
+                                w["state"], w["started_at"] = "running", now
                     store.log(self.folder, "cli", "set-status", f"{cmd.get('day')} {cmd.get('status')}", self.version)
                 elif name == "doing":
                     kind = cmd.get("kind", "")
                     new = state.set_doing(board, kind, cmd.get("day") or "", cmd.get("n") or 0, cmd.get("total") or 0, now)
-                    self._done(monday, (lambda w: True) if kind == "idle" else (lambda w: w["kind"] in ("write_drafts", "plan_week")))
+                    # "idle" ends what was running. An ask for one day or one idea that has not been answered yet is
+                    # still waiting its turn: it stays until its ideas arrive.
+                    if kind == "idle":
+                        self._done(monday, lambda w: w["kind"] == "link_folder")
                     store.log(self.folder, "cli", "doing", kind, self.version)
                 else:
                     new, lines = state.take_journal(board, now)
                     out["journal"] = lines
                     store.log(self.folder, "cli", "take-journal", str(len(lines)), self.version)
                 store.write_board(self.folder, new)
+            elif name == "step":  # a job says which step it is at: board_cli.py step <folder> <job> <words>
+                self.job({"id": cmd.get("job"), "step": str(cmd.get("text") or "")})
+                return {"ok": True}
             elif name == "state":
                 return self.state(cmd.get("week") or self.monday(""))
             else:
@@ -358,6 +540,12 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.send_json(desk.state((q.get("week") or ["next"])[0]))
                 if path == "/summary":
                     return self.send_json(desk.summary())
+                if path == "/trace":
+                    try:
+                        last = int((q.get("last") or ["200"])[0])
+                    except ValueError:
+                        last = 200
+                    return self.send_json(store.read_trace(desk.folder, last))
                 if path == "/events":
                     try:
                         since = int((q.get("since") or ["0"])[0])
@@ -368,7 +556,25 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.stream((q.get("week") or ["next"])[0])
             except state.Refused as e:
                 return self.send_json({"ok": False, "why": str(e)}, 400)
+            except (BrokenPipeError, ConnectionError):
+                return
+            except Exception as e:  # anything unforeseen is said in plain words and logged, never an empty answer
+                return self.unexpected(e, path)
             self.send_text(404, "The board has no such page.")
+
+        def unexpected(self, e: Exception, path: str) -> None:
+            try:
+                import traceback
+                store.log(desk.folder, "error", type(e).__name__, path, desk.version)
+                where = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_tb(e.__traceback__)[-4:]]
+                store.trace(desk.folder, "error", where=path, type=type(e).__name__, message=str(e)[:300], stack=where)
+            except Exception:
+                pass
+            try:
+                self.send_json({"ok": False, "why": "The board ran into a problem it did not expect, so nothing was changed. "
+                                "Try again. If it stays, the reason is in .linkedin-content/board.log."}, 500)
+            except Exception:
+                pass
 
         def page(self, rel: str, how: str, url) -> None:
             from urllib.parse import unquote
@@ -436,6 +642,13 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.send_json(desk.act(body))
                 if url.path == "/say":
                     return self.send_json(desk.say(body))
+                if url.path == "/job":
+                    return self.send_json(desk.job(body))
+                if url.path == "/log":  # a failure seen by the page or by the bridge, kept with the rest
+                    if not isinstance(body, dict) or body.get("from") not in ("page", "bridge"):
+                        raise state.Refused("A log line says where it is from: page or bridge.")
+                    store.trace(desk.folder, body["from"] + "_error", message=str(body.get("message") or "")[:400], where=str(body.get("where") or "")[:200])
+                    return self.send_json({"ok": True})
                 if url.path == "/cli":
                     if isinstance(body, dict) and body.get("cmd") == "stop":
                         self.send_json({"ok": True})
@@ -445,6 +658,10 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                 return self.send_json({"ok": False, "why": str(e)}, 400)
             except (TypeError, KeyError, AttributeError):
                 return self.send_json({"ok": False, "why": "The board could not read that request. Reload the page."}, 400)
+            except (BrokenPipeError, ConnectionError):
+                return
+            except Exception as e:
+                return self.unexpected(e, url.path)
             self.send_text(404, "The board has no such page.")
 
     return H
@@ -574,4 +791,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))

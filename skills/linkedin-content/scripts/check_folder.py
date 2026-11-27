@@ -58,7 +58,7 @@ def check(root: Path) -> tuple[list[str], list[str], int]:
     people = root / "people.json"
     if people.exists():
         try:
-            data = json.loads(people.read_text())
+            data = json.loads(people.read_text(encoding="utf-8"))
             for key in ("people", "pages"):
                 if not isinstance(data.get(key), list):
                     problems.append(f"bad: people.json: no '{key}' list")
@@ -66,12 +66,12 @@ def check(root: Path) -> tuple[list[str], list[str], int]:
             problems.append(f"bad: people.json: {exc.msg} at line {exc.lineno}")
     rules = root / "rules.md"
     if rules.exists():
-        for n, line in enumerate(rules.read_text().splitlines(), 1):
+        for n, line in enumerate(rules.read_text(encoding="utf-8").splitlines(), 1):
             if line.startswith("- R") and not RULE_LINE.match(line):
                 problems.append(f"bad: rules.md: line {n} is not 'R<nn> · date · rule · source: ...'")
     journal = root / "journal.md"
     if journal.exists():
-        for n, line in enumerate(journal.read_text().splitlines(), 1):
+        for n, line in enumerate(journal.read_text(encoding="utf-8").splitlines(), 1):
             if line.startswith("- ") and not JOURNAL_LINE.match(line):
                 warnings.append(f"journal: line {n} has no quote or date in the required form")
     count = sum(1 for p in root.rglob("*") if p.is_file())
@@ -98,4 +98,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))

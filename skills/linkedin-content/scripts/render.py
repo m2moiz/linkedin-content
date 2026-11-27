@@ -30,7 +30,7 @@ def find_brand(spec, spec_path=None):
         for d in Path(spec_path).resolve().parents:
             f = d / "brand.md"
             if f.exists():
-                m = BRAND_FOOTER.search(f.read_text())
+                m = BRAND_FOOTER.search(f.read_text(encoding="utf-8"))
                 if m:
                     mark, name = m.group(1).strip(), m.group(2).strip()
                     stem, dot, tail = mark.rpartition(".")
@@ -40,7 +40,7 @@ def find_brand(spec, spec_path=None):
     html = esc(mark) + (f'<span class="accent">{esc(accent)}</span>' if accent else "")
     plain = " | ".join(x for x in (mark + accent, name) if x)
     return {"html": html, "name": name, "footer": plain}
-METRICS = json.loads((FONT_DIR / "metrics.json").read_text())  # em advance per character, from font_metrics.py
+METRICS = json.loads((FONT_DIR / "metrics.json").read_text(encoding="utf-8"))  # em advance per character, from font_metrics.py
 REGION = re.compile(r'<div class="region ([^"]*)"(?: data-field="([^"]*)")? style="left:(-?\d+)px;top:(-?\d+)px;'
                     r'width:(\d+)px;height:(\d+)px[^"]*">(.*?)</div>', re.DOTALL)
 
@@ -396,7 +396,7 @@ def stamp(page):
 def build_html(slide, index, total, layout_dir, font_dir, fmt="image", brand=None):
     """Fill the layout template for one slide; every {{placeholder}} is resolved or blanked."""
     layout = slide.get("layout", "list")
-    template = (Path(layout_dir) / f"{layout}.html").read_text()
+    template = (Path(layout_dir) / f"{layout}.html").read_text(encoding="utf-8")
     title = esc(slide.get("title"))
     if slide.get("accent"):
         title = title.replace(esc(slide["accent"]), f'<span class="accent">{esc(slide["accent"])}</span>', 1)
@@ -409,7 +409,8 @@ def build_html(slide, index, total, layout_dir, font_dir, fmt="image", brand=Non
     source = f"Source: {source}" if source else ""
     size = fit_lines(source, 936, 22, 2, 14)[0] if layout == "chart" else fit_lines(source, 525, 17, 2, 12)[0]
     fields = {
-        "layout": layout, "mode": fmt, "font_dir": str(Path(font_dir).resolve()),
+        # The font folder goes in as a file URL (file:///C:/... on Windows); the path as text made a link no browser loads.
+        "layout": layout, "mode": fmt, "font_dir": Path(font_dir).resolve().as_uri(),
         "title": title, "kicker": esc(slide.get("kicker")), "subtitle": esc(slide.get("subtitle")),
         "footer": esc(footer), "source": esc(source), "source_style": f"font-size:{size}px",
         "footer_style": f"font-size:{footer_size(footer)}px",
@@ -493,7 +494,7 @@ def fallback(out, reason):
 
 
 def render(spec_path, outdir):
-    spec = json.loads(Path(spec_path).read_text())
+    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     if errs := validate(spec):
         print(f"spec: {errs[0]}")
         return 1
@@ -504,7 +505,7 @@ def render(spec_path, outdir):
     paths = [out / f"slide-{i:02d}.html" for i in range(1, len(pages) + 1)]
     pages = [stamp(pg) for pg in pages]
     for i, (path, page) in enumerate(zip(paths, pages), 1):
-        path.write_text(page)
+        path.write_text(page, encoding="utf-8")
         if bad := overlaps(page, fmt):
             print(f"render: overlap on slide {i} between {bad[0][0]} and {bad[0][1]}")
             return 1
@@ -529,9 +530,9 @@ def render(spec_path, outdir):
                 return 1
             page.screenshot(path=str(path.with_suffix(".png")), clip={"x": 0, "y": 0, "width": 1080, "height": 1350})
             boxes[path.with_suffix(".png").name] = page.evaluate(BOXES_JS)
-        (out / "boxes.json").write_text(json.dumps(boxes, indent=1))
+        (out / "boxes.json").write_text(json.dumps(boxes, indent=1), encoding="utf-8")
         if fmt == "carousel":
-            (out / "carousel.html").write_text(carousel_html(pages))
+            (out / "carousel.html").write_text(carousel_html(pages), encoding="utf-8")
             page.goto((out / "carousel.html").resolve().as_uri())
             page.pdf(path=str(out / "carousel.pdf"), prefer_css_page_size=True, print_background=True)
         browser.close()
@@ -540,4 +541,7 @@ def render(spec_path, outdir):
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(render(sys.argv[1], sys.argv[2]) if len(sys.argv) == 3 else __doc__.strip())

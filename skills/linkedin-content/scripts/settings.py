@@ -36,7 +36,7 @@ def read(folder: Path) -> dict:
     granola = "unknown"
     if f.exists():
         part = ""
-        for ln in f.read_text().splitlines():
+        for ln in f.read_text(encoding="utf-8").splitlines():
             if ln.startswith("## "):
                 part = ln[3:].strip().lower()
                 continue
@@ -63,7 +63,7 @@ def write(folder: Path, refs: list[dict], granola: str) -> None:
         lines.append(f"- `{r['path']}` · {r['note'] or 'no note'}" + (f" · added {r['added']}" if r.get("added") else ""))
     lines += ["", "## Granola", "", f"- Granola: {granola}",
               "  (connected: the Granola connector answers in Cowork; the skill searches your meetings for stories and coaching notes)", ""]
-    (folder / "settings.md").write_text("\n".join(lines))
+    (folder / "settings.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:
@@ -100,4 +100,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows console is cp1252 by default
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv))
