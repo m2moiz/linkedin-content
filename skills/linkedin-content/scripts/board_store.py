@@ -14,7 +14,8 @@ from pathlib import Path
 
 OURS = ".linkedin-content"
 MONDAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-RADAR = re.compile(r"digest_linkedin_radar_(\d{4}-\d{2}-\d{2})\.md$")
+# His Radar writes digest_linkedin_radar_<date>-V1.docx; older ones are .md. Anything after the date is allowed.
+RADAR = re.compile(r"digest_linkedin_radar_(\d{4}-\d{2}-\d{2})[^/\\]*\.(md|docx|txt)$", re.IGNORECASE)
 REF_LINE = re.compile(r"^- `(?P<path>[^`]+)` · (?P<note>.*?)(?: · added \d{4}-\d{2}-\d{2})?\s*$")
 PAGE_TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg",
               ".jpeg": "image/jpeg", ".pdf": "application/pdf"}
@@ -246,17 +247,45 @@ def clear_server(folder: Path, pid: int | None = None) -> None:
 
 # ---------- what Claude reads, shown read-only ----------
 
-def radar(folder: Path, today: str) -> dict:
-    """The newest Radar digest by the date in its name."""
-    d = folder / "radar"
-    dates = sorted(m.group(1) for p in (d.iterdir() if d.is_dir() else []) if (m := RADAR.search(p.name)))
-    if not dates:
-        return {"date": "", "age_days": None}
+def radar_places(folder: Path) -> list[Path]:
+    """Where a Radar digest may be: the radar folder inside his LinkedIn folder, and any folder beside the
+    LinkedIn folder with "radar" in its name (his Radar routine writes to "2. Linkedin radar digest" there)."""
+    places = [folder / "radar"]
     try:
-        age = (dt.date.fromisoformat(today) - dt.date.fromisoformat(dates[-1])).days
+        places += sorted(p for p in folder.parent.iterdir() if p.is_dir() and p != folder and "radar" in p.name.lower())
+    except OSError:
+        pass
+    return places
+
+
+def newest_digest(folder: Path) -> tuple[str, Path] | None:
+    """The newest digest by the date in its name, with its file. A later file type wins a tie: .md, as it reads at once."""
+    found = []
+    for place in radar_places(folder):
+        try:
+            for p in place.iterdir():
+                if p.is_file() and (m := RADAR.search(p.name)):
+                    found.append((m.group(1), p.suffix.lower() == ".md", p))
+        except OSError:
+            continue
+    if not found:
+        return None
+    date, _, path = max(found, key=lambda x: (x[0], x[1], x[2].name))
+    return date, path
+
+
+def radar(folder: Path, today: str) -> dict:
+    """The newest Radar digest by the date in its name, and where it was found."""
+    best = newest_digest(folder)
+    if best is None:
+        return {"date": "", "age_days": None, "file": "", "where": ""}
+    date, path = best
+    where = path.parent.name if path.parent != folder / "radar" else "radar"
+    try:
+        age = (dt.date.fromisoformat(today) - dt.date.fromisoformat(date)).days
     except ValueError:
-        return {"date": dates[-1], "age_days": None}
-    return {"date": dates[-1], "age_days": age}
+        age = None
+    return {"date": date, "age_days": age, "file": path.name, "where": where}
 
 
 def sources(folder: Path) -> dict:

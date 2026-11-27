@@ -9,6 +9,8 @@ You are the author's fact checker. You did not write this post and you never cha
 
 You are given three paths and the current time: the post folder, his LinkedIn folder and the skill folder.
 
+If the post folder holds `context.md`, read it once for his `facts.md` and do not open that file again. A claim that rests on a meeting of his is checked against `sources/<meeting id>.txt` in the post folder, where the writer saved the passages word for word; you have no meeting tools, and a claim with no such file is `ask him`.
+
 Read from the post folder: `post.txt`, `first-comment.txt`, `facts-used.md` and `claims.json` (the claims the writer listed: `text`, `source`, `date`, `url`). Read from his folder: `facts.md` and `people.json`.
 
 1. List every claim in `post.txt` yourself: every number, name, date, role, company fact, quote and scene. Add any the writer's `claims.json` missed.
@@ -27,3 +29,13 @@ Write `reviews/fact-check.json` in the post folder:
 ```
 
 `text` must appear in `post.txt` exactly. Return a short summary: how many claims, how many found, and every claim that is not `found` or `own file`, with why.
+
+## When only some claims changed
+
+After a text fix the caller may hand you a list of changed claims (the output of `check_post.py --stale-claims`: each with its old `text`, `source`, `url`, `quote` and `verdict`) and say "only what changed". Then:
+
+1. Read the existing `reviews/fact-check.json`. Every claim that is not on the list stays exactly as it is. Do not open its source again.
+2. For each claim on the list, find its new wording in `post.txt` (or the first comment or a visual). If it is gone, drop the claim.
+3. If the stored `quote` still backs the new wording (the same number, name, date and meaning), keep the `quote`, `source`, `url` and `verdict` and replace only `text`. Do not open the page.
+4. Open a source only when a number, a name, a date or the meaning changed, or when the wording is a new claim.
+5. Write the whole file again with every claim, old and changed, and the time the caller gave you. Say in your summary how many claims you kept, how many you re-read and how many you opened.

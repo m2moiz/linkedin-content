@@ -180,10 +180,23 @@ function laneHtml(d) {
 function radarLine() {
   var r = S.radar || {};
   if (!r.date) return 'No Radar digest was found in your radar folder.';
-  return 'Your Radar digest is from ' + date(r.date).getDate() + ' ' + month(r.date) + (r.age_days != null ? ', ' + r.age_days + ' day' + (r.age_days === 1 ? '' : 's') + ' old' : '') + '.';
+  return 'Your Radar digest is from ' + date(r.date).getDate() + ' ' + month(r.date) + (r.age_days != null ? ', ' + r.age_days + ' day' + (r.age_days === 1 ? '' : 's') + ' old' : '') +
+    (r.where && r.where !== 'radar' ? ', found in "' + esc(r.where) + '"' : '') + '.';
+}
+function openQuestions() {
+  return days().filter(function (d) { var i = pickOf(d); return i && d.status === 'picked' && !jobOf(d) && i.needs && !i.answer; })
+    .map(function (d) { return { day: d, idea: pickOf(d) }; });
 }
 function panelHtml() {
   var cfg = S.settings, done = function (a) { return '<div class="end"><button class="b b-primary" data-a="' + a + '">Done</button></div>'; };
+  if (UI.panel === 'ask') {
+    // What only he can answer is asked before the writing starts, not found out by a critic afterwards.
+    var qs = openQuestions();
+    if (!qs.length) { UI.panel = ''; return ''; }
+    return '<div class="panel ask" id="panel"><div class="grow"><h2>Before I write: ' + qs.length + (qs.length === 1 ? ' question' : ' questions') + ' only you can answer</h2><p>One or two lines each. A post built on your own answer scores higher than one I have to guess. Leave any of them empty and I write that post without it.</p>' +
+      qs.map(function (q) { return '<label class="askq" for="ask-' + esc(q.idea.id) + '"><b>' + NAMES[q.day.key] + '</b><span>' + esc(q.idea.needs) + '</span></label><textarea id="ask-' + esc(q.idea.id) + '" data-ask="' + esc(q.idea.id) + '" placeholder="One or two lines" maxlength="2000"></textarea>'; }).join('') +
+      '</div><div class="end"><button class="b b-quiet" id="ask-skip" data-a="asknow">Write without them</button> <button class="b b-primary" id="ask-go" data-a="askwrite">Save and write my drafts</button></div></div>';
+  }
   if (UI.panel === 'days') {
     return '<div class="panel" id="panel"><div><h2>Which days do you post?</h2><div class="days">' + ORDER.map(function (k) { return '<button class="b b-std" id="day-' + k + '" aria-pressed="' + !!cfg.days[k] + '" data-a="toggleday" data-k="' + k + '">' + NAMES[k].slice(0, 3) + '</button>'; }).join('') + '</div></div><div><h2>The week starts on</h2><div class="days">' + ['sun', 'mon', 'sat'].map(function (k) { return '<button class="b b-std" id="start-' + k + '" aria-pressed="' + (cfg.week_start === k) + '" data-a="startday" data-k="' + k + '">' + NAMES[k] + '</button>'; }).join('') + '</div></div><div class="end"><p>Kept for every week.</p><button class="b b-primary" data-a="days">Done</button></div></div>';
   }
@@ -423,7 +436,21 @@ function act(a, id, k) {
     if (lane && L) { L.scrollTo({ left: lane.offsetLeft - L.offsetLeft - 16, behavior: 'smooth' }); $('#app').scrollTo({ top: 0, behavior: 'smooth' }); lane.classList.add('flash'); setTimeout(function () { lane.classList.remove('flash'); }, 900); }
     return;
   }
-  else if (a === 'prepare') { send({ type: 'write_drafts' }); return; }
+  else if (a === 'prepare') {
+    if (openQuestions().length) { UI.panel = 'ask'; focusId = 'ask-' + openQuestions()[0].idea.id; }
+    else { send({ type: 'write_drafts' }); return; }
+  }
+  else if (a === 'asknow') { UI.panel = ''; send({ type: 'write_drafts' }); return; }
+  else if (a === 'askwrite') {
+    var given = $$('#panel textarea[data-ask]').filter(function (t) { return t.value.trim(); }).map(function (t) { return { type: 'answer', idea_id: t.dataset.ask, text: t.value }; });
+    var next = function (ok) {
+      if (ok === false) return;  // the board said why; his text stays in the boxes
+      var one = given.shift();
+      if (one) send(one).then(next); else { UI.panel = ''; send({ type: 'write_drafts' }); }
+    };
+    next();
+    return;
+  }
   else if (a === 'plan') { send({ type: 'plan_week' }); return; }
   else if (a === 'posted') { send({ type: 'posted', day: k }, NAMES[k] + ': marked as posted.'); return; }
   else if (a === 'notposted') { send({ type: 'not_posted', day: k }, NAMES[k] + ': not posted. Saved.'); return; }

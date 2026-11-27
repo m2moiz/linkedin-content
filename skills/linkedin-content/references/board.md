@@ -29,6 +29,8 @@ Before any writing, say what you are doing on the board: `python3 "<skill>/scrip
 
 ## Plan the week
 
+The Radar digest: `board_cli.py state` names the newest one under `radar` (`file`, `where`). It may sit in a folder beside his LinkedIn folder and may be a Word file. Read a `.docx` with `python3 "<skill>/scripts/docx_text.py" "<file>"`: it prints the text with its links. Never convert or copy his digest; read it where it is.
+
 1. Read the board: `board_cli.py state "<folder>" --week next` (or `--week this` when he planned the rest of this week). It lists the days he posts. Mid-week, only the days left are there. Sunday is a normal day when it is in the list.
 2. Read the sources exactly as `week-plan.md` section 1 says. A Radar digest older than 10 days is already flagged on the board; do not stop for it.
 3. Write three ideas for every day in the list, in one pass. No direction page, no stop between days. Each idea passes the four questions in `week-plan.md` section 2. The first idea of a day is the one you recommend.
@@ -65,6 +67,8 @@ Before any writing, say what you are doing on the board: `python3 "<skill>/scrip
 
 He presses once and leaves you to it. Never ask a question during this run.
 
+On the board each picked day is its own job, written by the `linkedin-writer` agent (`agents/writer.md`), several at once. That agent's file is the whole protocol for one day. The steps below are the same protocol for a session that writes the days itself, one after another, where no background agent can be started.
+
 1. `board_cli.py take-journal "<folder>"` prints what he did on the board since the last run: picks, moves, his own ideas, his answers. Write each as a line in `journal.md`, in the journal's form, with his words exactly as typed. This is how his choices keep teaching the next week.
 2. `board_cli.py state "<folder>"` gives the days whose status is `picked`. Those are the posts to write, in date order.
 3. For each day, with helpers side by side where the host allows it:
@@ -77,6 +81,10 @@ He presses once and leaves you to it. Never ask a question during this run.
 5. At the end: `doing "<folder>" idle`, write each post's `run.json`, run `learn.py`, and say one line in the chat: how many posts are ready and which day, if any, is not finished.
 
 The final score on the finished page is the text's score from the critic and the count of the eight visual checks that passed. Never a number you did not measure.
+
+## After a text fix: check only what changed
+
+A fix to the text does not call for a whole new fact check. Run `python3 "<skill>/scripts/check_post.py" "<post>" --folder "<folder>" --stale-claims`. An empty list means the fact check still stands: go on. Otherwise hand that list to the `linkedin-fact-checker` agent with the words "only what changed". It keeps every other verdict and opens a source only where a number, a name, a date or the meaning changed.
 
 ## The post pages
 

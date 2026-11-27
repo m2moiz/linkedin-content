@@ -145,6 +145,50 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
 OK_VERDICTS = ("found", "own file", "ask him")
 
 
+def _normal(s: str) -> str:
+    return re.sub(r"\s+", " ", s.replace("’", "'")).strip().lower()
+
+
+def checked_text(post_dir: Path, post: str) -> str:
+    """Everything the fact check covers, as one searchable text: the post, the first comment, the visuals' words."""
+    def strings(x):
+        if isinstance(x, str):
+            yield x
+        elif isinstance(x, dict):
+            for v in x.values():
+                yield from strings(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from strings(v)
+    texts = [post]
+    if (post_dir / "first-comment.txt").exists():
+        texts.append((post_dir / "first-comment.txt").read_text(encoding="utf-8"))
+    for spec in post_dir.glob("visual*.json"):
+        try:
+            texts.extend(strings(json.loads(spec.read_text(encoding="utf-8"))))
+        except ValueError:
+            continue
+    return _normal("\n".join(texts))
+
+
+def is_stale(claim_text: str, haystack: str) -> bool:
+    """A checked claim whose words are no longer in the post, the comment or a visual."""
+    return bool(claim_text) and _normal(claim_text) not in haystack and not all(
+        _normal(p) in haystack for p in re.split(r"\s*[|/:]\s*", claim_text) if p.strip())
+
+
+def stale_claims(post_dir: Path) -> list[dict]:
+    """The claims of reviews/fact-check.json that a later text fix changed, each with what was found for it.
+    Only these need the fact checker again; every other verdict still stands."""
+    fc = post_dir / "reviews" / "fact-check.json"
+    if not fc.exists() or not (post_dir / "post.txt").exists():
+        return []
+    haystack = checked_text(post_dir, (post_dir / "post.txt").read_text(encoding="utf-8"))
+    data = json.loads(fc.read_text(encoding="utf-8"))
+    return [{k: cl.get(k, "") for k in ("text", "source", "date", "url", "quote", "verdict")}
+            for cl in data.get("claims", []) if is_stale(cl.get("text", ""), haystack)]
+
+
 def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
     """Who checked the post: a critique file and the fact check, each by a separate agent or a separate pass."""
     fails: list[str] = []
@@ -164,31 +208,14 @@ def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
     data = json.loads(fc.read_text(encoding="utf-8"))
     # the fact checker also checks the image text and the first comment (Cowork test, 4 Nov 2026: nine image claims
     # were reported stale because only the caption was searched)
-    def strings(x):
-        if isinstance(x, str):
-            yield x
-        elif isinstance(x, dict):
-            for v in x.values():
-                yield from strings(v)
-        elif isinstance(x, list):
-            for v in x:
-                yield from strings(v)
-    texts = [post]
-    if (post_dir / "first-comment.txt").exists():
-        texts.append((post_dir / "first-comment.txt").read_text(encoding="utf-8"))
-    for spec in post_dir.glob("visual*.json"):
-        try:
-            texts.extend(strings(json.loads(spec.read_text(encoding="utf-8"))))
-        except ValueError:
-            continue
-    norm = lambda s: re.sub(r"\s+", " ", s.replace("’", "'")).strip().lower()
-    haystack = norm("\n".join(texts))
+    haystack = checked_text(post_dir, post)
     if data.get("kind") != "separate agent":
         warns.append("warn review-same-session: the fact check was not done by a separate agent; say so in the delivery block")
     for cl in data.get("claims", []):
         text, verdict = cl.get("text", ""), cl.get("verdict", "")
-        if text and norm(text) not in haystack and not all(norm(p) in haystack for p in re.split(r"\s*[|/:]\s*", text) if p.strip()):
-            warns.append(f"warn fact-check-stale: '{text[:50]}' is no longer in the post; run the fact check again on the new text")
+        if is_stale(text, haystack):
+            warns.append(f"warn fact-check-stale: '{text[:50]}' is no longer in the post; have only the changed claims checked again "
+                         "(check_post.py --stale-claims lists them)")
             continue
         if verdict not in OK_VERDICTS:
             fails.append(f"fail claim-unproven: '{text[:50]}' is '{verdict}' in its source; cut it, rewrite it to what the source says, or ask him")
@@ -201,10 +228,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("post_dir", type=Path)
     ap.add_argument("--folder", type=Path, required=True)
+    ap.add_argument("--stale-claims", action="store_true",
+                    help="print, as JSON, only the checked claims a later text fix changed; these alone go back to the fact checker")
     args = ap.parse_args()
     if not (args.post_dir / "post.txt").exists():
         print(f"fail missing: {args.post_dir / 'post.txt'}")
         return 1
+    if args.stale_claims:
+        print(json.dumps(stale_claims(args.post_dir), ensure_ascii=False, indent=1))
+        return 0
     fails, warns = check(args.post_dir, args.folder)
     for line in fails + warns:
         print(line)

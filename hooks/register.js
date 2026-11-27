@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.1.2'
+const VERSION = '2.1.5'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -66,6 +66,8 @@ const calls = new Map() // job id -> { tool name: calls not yet reported }
 const asking = new Set() // job ids with a tool call that has to be approved and has not run yet
 const shownAsking = new Set() // those of them the board has been told about
 let canSpawn = null // null: not tried yet. false: this Claude Code cannot, so every job goes to the session
+const WRITER = 'linkedin-content:linkedin-writer'
+let hasWriter = null // false once this Claude Code has refused the writer agent's name
 let mainJob = null // the job the session is working on
 const handled = new Set() // event ids already passed on (or ignored), for this server
 const told = new Set() // failures already shown, so each shows once
@@ -92,7 +94,7 @@ function readServerAnswer(stdout) {
     try { answer = JSON.parse(line) } catch (e) { continue }
     const port = Number(answer && answer.port)
     if (Number.isInteger(port) && port > 0 && port < 65536 && typeof answer.token === 'string' && answer.token) {
-      return { port, token: answer.token, pid: answer.pid }
+      return { port, token: answer.token, pid: answer.pid, python: typeof answer.python === 'string' ? answer.python : '' }
     }
   }
   return null
@@ -206,6 +208,7 @@ async function startServer($) {
     if (answer) {
       if (!info || info.token !== answer.token) { lastId = 0; handled.clear() }
       info = answer
+      if (answer.python) pythonName = answer.python // the full path of the Python that runs the board: it works from any shell
       misses = 0
       trouble = ''
       told.delete('fetch')
@@ -238,7 +241,8 @@ function sideLines(ev) {
   const cli = '"' + joinPath(skillDir, ['scripts', 'board_cli.py']) + '"'
   return '\n\nThis is job ' + ev.id + ' of the week board. It runs in the background, beside other jobs. ' +
     'Say which step you are starting, in two to four plain words, each time you start one: ' +
-    pythonName + ' ' + cli + ' step "' + folder + '" ' + ev.id + ' <words> (for example: reading your notes, three drafts, critic, fact check, visual, pages). ' +
+    '"' + pythonName + '" ' + cli + ' step "' + folder + '" ' + ev.id + ' <words> (for example: reading your notes, three drafts, critic and fact check, fixes, visual, pages). ' +
+    'For every script of the skill use this Python: "' + pythonName + '". On Windows "python3" may be a stub that does nothing. ' +
     'Do not run board_cli.py doing: other jobs share the board. Do this one job, then stop. Ask no question: nobody is watching this job.'
 }
 
@@ -251,7 +255,17 @@ function nameOf(ev) {
 async function spawnJob($, job) {
   if (canSpawn === false) return false
   try {
-    const started = await $.agent.spawn({ prompt: job.text + sideLines(job.ev), description: nameOf(job.ev), name: 'board-' + job.ev.id, model: MODEL[job.ev.kind] })
+    const input = { prompt: job.text + sideLines(job.ev), description: nameOf(job.ev), name: 'board-' + job.ev.id, model: MODEL[job.ev.kind] }
+    // A post is written by the writer the plugin ships (agents/writer.md); the other jobs by a general agent.
+    if (job.ev.kind === 'write_drafts' && hasWriter !== false) input.subagentType = WRITER
+    let started = await $.agent.spawn(input)
+    if (started && started.deny && input.subagentType) {
+      // This Claude Code does not know the writer by that name: a general agent takes the post, as before.
+      hasWriter = false
+      await logLine($, 'spawn: no writer agent here, a general agent writes the post | ' + String(started.deny).slice(0, 160))
+      delete input.subagentType
+      started = await $.agent.spawn(input)
+    }
     let agentId = started && !started.deny ? started.agentId : ''
     if (started && !started.deny && !agentId) {
       // The answer carried no id: the agent is looked up by the name it was started under.

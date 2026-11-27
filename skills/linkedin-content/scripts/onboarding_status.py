@@ -72,14 +72,15 @@ def status(folder: Path, today: dt.date) -> dict:
     items.append(item("photo", NEEDED, "done" if photo.exists() else "missing",
                       "Your profile photo is in." if photo.exists() else "No profile photo; the previews show your initials.",
                       "Save your LinkedIn profile photo as brand/photo.jpg in this folder, then say done.", "brand/photo.jpg"))
-    digests = sorted((folder / "radar").glob("digest_linkedin_radar_*.md"))
-    if digests:
-        d = re.search(r"(\d{4}-\d{2}-\d{2})", digests[-1].name)
-        age = (today - dt.date.fromisoformat(d.group(1))).days if d else None
+    import board_store  # the same search the board uses: the radar folder and a Radar folder beside the LinkedIn folder
+    found = board_store.radar(folder, today.isoformat())
+    if found["date"]:
+        age = found["age_days"]
         st = "done" if age is not None and age <= 10 else "ask"
-        says = f"Newest Radar digest: {digests[-1].name}" + (f", {age} days old." if age is not None else ".")
+        says = f"Newest Radar digest: {found['file']} in {found['where']}" + (f", {age} days old." if age is not None else ".")
     else:
-        st, says = "missing", "No Radar digest in the radar folder; planning needs one."
+        looked = ", ".join(p.name for p in board_store.radar_places(folder))
+        st, says = "missing", f"No Radar digest found (looked in: {looked}); planning needs one."
     items.append(item("radar", NEEDED, st, says,
                       "Run your Radar (or copy its newest digest into the radar folder), then say done.", "radar/"))
     facts = (folder / "facts.md").read_text(encoding="utf-8") if (folder / "facts.md").exists() else ""

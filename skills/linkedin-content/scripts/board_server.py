@@ -684,7 +684,7 @@ class Server:
 
     def start(self) -> "Server":
         self.thread.start()
-        store.write_server(self.folder, {"port": self.port, "token": self.token, "pid": os.getpid()})
+        store.write_server(self.folder, {"port": self.port, "token": self.token, "pid": os.getpid(), "python": sys.executable})
         store.log(self.folder, "server", "started", str(self.port), self.desk.version)
         return self
 
@@ -759,7 +759,9 @@ def start(folder: Path) -> None:
                 break
         else:
             raise SystemExit("The board server did not start.")
-    print(json.dumps({"port": info["port"], "token": info["token"], "pid": info.get("pid")}))
+    # "python" is the program that runs the board. Every command the model is given uses it, by its full path,
+    # so it does not matter which of python3, python and py this computer has (issue log I19, I22).
+    print(json.dumps({"port": info["port"], "token": info["token"], "pid": info.get("pid"), "python": info.get("python") or sys.executable}))
 
 
 def stop(folder: Path) -> None:

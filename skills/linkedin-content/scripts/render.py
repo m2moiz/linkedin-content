@@ -513,7 +513,27 @@ def render(spec_path, outdir):
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return fallback(out, "playwright missing, open visual.html in a browser and screenshot at 1080x1350")
+        # No Playwright on this computer (it is on none where nobody installed it). The pictures are made with a
+        # browser that is already there, through shoot.py. What needs a live page is left out and said so.
+        import shoot
+        browsers = shoot.installed()
+        made = 0
+        with shoot.one_at_a_time():
+            for path in paths:
+                for _name, exe in browsers:
+                    if not shoot.shoot(exe, path, path.with_suffix(".png"), 1080, 1350):
+                        made += 1
+                        break
+            if made == len(paths) and fmt == "carousel":
+                (out / "carousel.html").write_text(carousel_html(pages), encoding="utf-8")
+                for _name, exe in browsers:
+                    if not shoot.shoot(exe, out / "carousel.html", out / "carousel.pdf", 1080, 1350):
+                        break
+        if made == len(paths) and paths:
+            (out / "boxes.json").write_text("{}", encoding="utf-8")
+            print(f"rendered: {len(paths)} slides -> {out} (with {browsers[0][0]}; text running out of a box was not checked)")
+            return 0
+        return fallback(out, "no picture could be made: no Playwright, and shoot.py found no browser that works. Open visual.html in a browser and screenshot at 1080x1350")
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch()
