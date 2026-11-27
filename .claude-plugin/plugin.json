@@ -1,6 +1,6 @@
 {
   "name": "linkedin-content",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Plan and write one author's LinkedIn posts from a week board in the Code tab of Claude Desktop: ideas for every posting day from his Radar digest, picked and moved on the board, the drafts written in one batch, a separate critic and fact checker with the source's own words on every claim, Granola for his stories, and nothing ever posted for him.",
   "author": {
     "name": "Muhammad Moiz"

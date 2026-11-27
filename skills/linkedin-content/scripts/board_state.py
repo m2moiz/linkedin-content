@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",

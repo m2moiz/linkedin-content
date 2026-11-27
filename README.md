@@ -1,6 +1,6 @@
 # linkedin-content
 
-Version 2.0.0.
+Version 2.0.1.
 
 Plans and writes one author's LinkedIn posts from his own LinkedIn folder (his rules, facts, brand, Radar digests and journal live there, never in this plugin). It runs in the Code tab of Claude Desktop and in Claude Code. The week is a board in your browser: ideas for every posting day, the recommended one first, picked and moved with the mouse, and one button that has Claude write the drafts for every picked day in one go. A separate critic agent scores every draft and a separate fact-check agent opens every source; each claim on the page shows the source's own sentence and who checked it.
 

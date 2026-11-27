@@ -1,5 +1,20 @@
 # Stage B4: visuals
 
+## His own methods first
+
+If his folder holds `skills/carousel/` or `skills/infographic/` (the skills from his courses), read them before anything here and follow their method for structure and copy; the layouts below are how it gets drawn. Say on the visual assets page which of his skills shaped the drawing ("Built with your carousel skill"). Never replace his method with a recipe of your own.
+
+## A cheat sheet carries content
+
+His complaint about the first one was not the look: it was too light. Before a cheat sheet, checklist or infographic is shown, it passes this floor, and a drawing that fails it is redrawn, never shown:
+
+- At least five rows, each one a complete instruction a reader can act on without the post: a verb, the thing, and the number, test or example that makes it usable.
+- No row that is only a label or a heading.
+- Every number on it has its source line.
+- A reader who saves only the image still gets the method.
+
+Record the result with the eight checks, as "content: pass" with the row count.
+
 Three visuals for the chosen text, one per layout. Read `guidance/visuals.md` first: format, title and density come from his courses; `brand.md` gives fonts, colours and footer; `gallery/` shows his brand in use, never the quality bar. Name the gallery image you took brand details from. The format comes from the week file (post with image, carousel, infographic); a text-only post is a real option and his best unpaid post had no image. Read `brand.md` first, and for a carousel `skills/carousel/`, for an infographic `skills/infographic/formats.md` and `titre.md`.
 
 ## Layouts

@@ -14,6 +14,7 @@ Setup starts with where things live, before any question about him.
    - Python: run `py --version`, then `python --version`. Neither answers: say "Python is not on this computer yet. Shall I install it?" and after his yes install it with the system's package tool (`winget install Python.Python.3.12` on Windows).
    - A browser for picture files: run `python3 <skill>/scripts/shoot.py --check`. It names the browsers it found. None: say so; visuals then open as pages he can save as an image.
    - No stopping to ask: tell him once, "Under the prompt, set the mode to Auto. I can then write your drafts without stopping to ask permission, and it is kept for this folder."
+   - Old copies: if his LinkedIn folder or the folder above it holds earlier zips or unzipped copies of this skill, offer once to move them into `tool/archive/` inside his LinkedIn folder, and do it after his yes. Never delete them.
    - One copy: if two LinkedIn content plugins are listed, tell him to switch the older one off in Customize, Plugins.
    - A folder outside his LinkedIn folder that he wants read every week (his course folder, his AI training folder): after his yes, add its path to `permissions.additionalDirectories` in `.claude/settings.json` inside his LinkedIn folder, and record it with `settings.py --add`. Say which folders are linked.
 
