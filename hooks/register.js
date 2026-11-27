@@ -242,28 +242,40 @@ async function poll($) {
   }
 }
 
+// Find his LinkedIn folder, start the board and begin reading its events. Runs when the session starts, and
+// again from the first draw or finished turn if the plugin was reloaded in an open session, so the board
+// never stays cut off from the chat until he opens a new session.
+let wakeState = 'no' // 'no', 'busy' or 'done'
+async function wake($) {
+  if (folder || wakeState !== 'no') return
+  wakeState = 'busy'
+  try {
+    const here = String(await $.session.cwd())
+    if (here && (await $.fs.exists(joinPath(here, ['LINKEDIN.md'])))) {
+      folder = here
+      await startServer($)
+      if (timer === null) timer = $.clock.every(1000, () => poll($))
+      $.ui.invalidate('ui.render')
+      try {
+        await $.command.register({ name: 'week-board', description: 'Show the address of the LinkedIn week board', immediate: true })
+      } catch (err) {
+        await logLine($, 'command: week-board was not registered | ' + String(err).slice(0, 200))
+      }
+    }
+  } catch (err) {
+    // No folder to read: there is no board in this session.
+  }
+  wakeState = 'done'
+}
+
 export function register(on) {
   on('session.start', async ($, e, next) => {
-    let here = ''
-    try {
-      here = String(await $.session.cwd())
-      if (!here || !(await $.fs.exists(joinPath(here, ['LINKEDIN.md'])))) return next(e)
-    } catch (err) {
-      return next(e)
-    }
-    folder = here
-    await startServer($)
-    if (timer === null) timer = $.clock.every(1000, () => poll($))
-    $.ui.invalidate('ui.render')
-    try {
-      await $.command.register({ name: 'week-board', description: 'Show the address of the LinkedIn week board', immediate: true })
-    } catch (err) {
-      await logLine($, 'command: week-board was not registered | ' + String(err).slice(0, 200))
-    }
+    await wake($)
     return next(e)
   })
 
   on('command.run', { command: 'week-board' }, async ($, e) => {
+    if (!folder) { wakeState = 'no'; await wake($) }
     if (!folder) return { text: 'This folder has no LINKEDIN.md, so there is no week board here.' }
     if (!info) {
       await startServer($)
@@ -274,7 +286,10 @@ export function register(on) {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (!folder) return next(e)
+    if (!folder) {
+      wake($) // not awaited: the line is drawn when the board is up
+      return next(e)
+    }
     const { Box, Text, Link, Button } = $.ui.resolve(e)
     const name = Text({ weight: 'semibold', children: ['LinkedIn content'] })
     const version = Text({ dimColor: true, children: ['version ' + VERSION] })
@@ -309,6 +324,7 @@ export function register(on) {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (!folder) wake($)
     // Prompts refused while the session was stopped go out again, not awaited.
     for (const text of waiting.splice(0)) submitPrompt($, text)
     return next(e)
