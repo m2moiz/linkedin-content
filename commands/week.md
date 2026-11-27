@@ -2,4 +2,4 @@
 description: This week at a glance, with the next step
 ---
 
-Use the linkedin-content skill: run scripts/week_days.py --board on the LinkedIn folder and show the This week page (references/pick-page.md).
+Use the linkedin-content skill: start the week board (scripts/board_server.py start, references/board.md) and say its address in one line.

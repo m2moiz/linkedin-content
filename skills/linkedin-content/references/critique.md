@@ -30,6 +30,7 @@ Written from his own rejections. Each gets pass or fail with evidence.
 | Gate | Fails when |
 |---|---|
 | value | a partner CEO cannot name one thing he learned that he would act on or forward |
+| first read | a reader of fifteen could not say what the post is about after one read; a line is clever where it should be clear; a word his readers, CFOs and partner bosses, would not use |
 | plot | the point is not the point that matters in the source or the slot; the strongest material is buried |
 | purpose | the post bends the slot's intent into something else (a plan input, a pitch, a lead magnet) |
 | not salesy | the post exists to sell, the offer comes before the value, or the close is a pitch block. One short ask after real value passes; his published posts do it |

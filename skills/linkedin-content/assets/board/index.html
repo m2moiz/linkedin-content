@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="same-origin">
+<meta name="board-token" content="{{T}}">
+<meta name="board-version" content="{{VERSION}}">
+<title>Week board</title>
+<link rel="stylesheet" href="/assets/vendor/fonts.css?t={{T}}">
+<link rel="stylesheet" href="/assets/board.css?t={{T}}">
+</head>
+<body>
+<div id="app">
+  <div id="board"><p class="boot">Opening your week…</p></div>
+  <div class="toastwrap"><div class="toast" id="toast" role="status" aria-live="polite"></div></div>
+</div>
+<noscript><p class="boot">The week board needs JavaScript switched on in this browser.</p></noscript>
+<script src="/assets/vendor/Sortable.min.js?t={{T}}"></script>
+<script src="/assets/vendor/idiomorph.min.js?t={{T}}"></script>
+<script src="/assets/board.js?t={{T}}"></script>
+</body>
+</html>

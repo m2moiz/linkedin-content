@@ -6,9 +6,16 @@
 
 Setup starts with where things live, before any question about him.
 
-1. **His LinkedIn folder** (rules, facts, weeks, posts, and `settings.md`). If Cowork is pointed at a folder with `LINKEDIN.md`, that is it: say its name in one line. If not, ask once: "Where is your LinkedIn folder? It is the one with LINKEDIN.md in it, from the ZIP I sent." Then ask for access to that one folder with the host's folder tool when it has one (Cowork asks him to pick it); otherwise tell him: in Claude, a new chat, "Project or folder", "New project", name it LinkedIn, "Use a folder", pick it. A folder without `LINKEDIN.md` is not his LinkedIn folder: say so; never create one.
+1. **His LinkedIn folder** (rules, facts, weeks, posts, and `settings.md`). If the session was opened on a folder with `LINKEDIN.md`, that is it: say its name in one line. If not, ask once: "Where is your LinkedIn folder? It is the one with LINKEDIN.md in it, from the ZIP I sent." Then ask for access to that one folder with the host's folder tool when it has one; otherwise tell him: in Claude, a new chat, "Project or folder", "New project", name it LinkedIn, "Use a folder", pick it. A folder without `LINKEDIN.md` is not his LinkedIn folder: say so; never create one.
 2. **Reference folders** (what to read before planning and writing). Run `python3 <skill>/scripts/settings.py <LinkedIn folder>`: it lists the folders read today (until he names others: `guidance/` and `guidance/granola/`). Ask: "Which other folders should I read before I plan and write? Name each one and what it holds, or say none." For each he names: ask for access to it the same way, then `settings.py <folder> --add <path> --note "<what it holds, his words>"`. A folder inside his LinkedIn folder needs no access request; one elsewhere does, and is read only after he grants it. "None" writes the file as it is (`settings.py <folder> --remove` nothing; run `--granola unknown` to create it).
 3. **Granola.** Ask: "Connect Granola, so I can find stories and coaching notes in your meetings? In Claude: Customize, Connectors, Granola, Connect." When he says done, call one Granola tool (list his recent meetings) to see it answer; only then `settings.py <folder> --granola connected`. He says no: `--granola no`. It does not answer: say so, keep `unknown`, carry on.
+
+4. **His computer, once.** One step each, in plain words, and only what is still missing:
+   - Python: run `py --version`, then `python --version`. Neither answers: say "Python is not on this computer yet. Shall I install it?" and after his yes install it with the system's package tool (`winget install Python.Python.3.12` on Windows).
+   - A browser for picture files: run `python3 <skill>/scripts/shoot.py --check`. It names the browsers it found. None: say so; visuals then open as pages he can save as an image.
+   - No stopping to ask: tell him once, "Under the prompt, set the mode to Auto. I can then write your drafts without stopping to ask permission, and it is kept for this folder."
+   - One copy: if two LinkedIn content plugins are listed, tell him to switch the older one off in Customize, Plugins.
+   - A folder outside his LinkedIn folder that he wants read every week (his course folder, his AI training folder): after his yes, add its path to `permissions.additionalDirectories` in `.claude/settings.json` inside his LinkedIn folder, and record it with `settings.py --add`. Say which folders are linked.
 
 Later, any time: "add my <name> folder", "stop reading <folder>", "connect Granola" run the same steps.
 
@@ -48,7 +55,7 @@ Run the script again, write the page again under a new name (`setup-2.html`), an
 
 ## The Sunday plan
 
-Last question, optional: "Shall the week be ready for you on Sunday evening?" If yes, tell him the clicks once: in the LinkedIn project, Scheduled, Add, every Sunday at 18:00, "Plan next week; stop at the direction page". Cowork then prepares the direction while he is away, and he only picks.
+There is no plan made while he is away: the week board writes only while his computer is on and Claude is open. Say it once if he asks: "Open Claude on Sunday, press Plan my week, and the week is on your board a few minutes later."
 
 ## When a post needs a skipped item
 

@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""The rules of the week board. Pure functions: no files, no network, no clock.
+
+  apply(board, action, now="", shown=None) -> board     one action from the page, or Refused("plain words")
+  apply_settings(settings, action, today="") -> settings
+  put_ideas(board, batch, now="") -> board               Claude's ideas, checked whole before anything changes
+  set_status / set_doing / take_journal                  Claude's other ways in
+  view(board, settings, today, which) -> dict            what the page draws
+
+Every refusal is a sentence he can read. The caller supplies the time, so the same input gives the same output.
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import re
+
+VERSION = "2.0.0"
+SCHEMA = 1
+KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
+         "sat": "Saturday", "sun": "Sunday"}
+STATUSES = ["empty", "ideas", "picked", "writing", "draft_ready", "text_approved", "visual_ready", "ready", "posted"]
+AFTER_WRITING = STATUSES[4:]
+FUNNELS = ("top", "middle", "bottom")
+WEEK_STARTS = ("sun", "mon", "sat")
+TEXT_MAX = 2000
+STALE_MINUTES = 45
+
+# Action type -> the fields it may carry besides "type" and the optional "week".
+ACTIONS: dict[str, tuple[str, ...]] = {
+    "pick": ("day", "idea_id"), "unpick": ("day",), "move": ("idea_id", "to_day"), "own_idea": ("day", "text"),
+    "answer": ("idea_id", "text"), "change_idea": ("idea_id", "text"), "more_ideas": ("day",),
+    "pick_recommended": (), "put_back": ("index",), "set_days": ("days", "week_start"), "radar_ok": (),
+    "plan_week": ("week",), "write_drafts": (), "posted": ("day",), "not_posted": ("day",),
+}
+# Actions that become an event for Claude.
+EVENT_KINDS = ("plan_week", "more_ideas", "change_idea", "write_drafts", "page_says")
+SETTINGS_ACTIONS = ("set_days", "radar_ok")
+IDEA_TEXT = ("hook", "why", "why_now", "you_add", "from", "source_url", "format", "funnel", "needs", "answer",
+             "moved_from", "changed")
+IDEA_FIELDS = ("id",) + IDEA_TEXT + ("state", "recommended", "own")
+
+
+class Refused(Exception):
+    """An action the rules do not allow. The message is shown to him as it is."""
+
+
+def default_settings() -> dict:
+    return {"schema": 1, "week_start": "sun",
+            "days": {"mon": True, "tue": True, "wed": True, "thu": True, "fri": True, "sat": False, "sun": True},
+            "radar_ok_until": ""}
+
+
+# ---------- dates ----------
+
+def _date(text: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(str(text))
+    except ValueError:
+        raise Refused(f"\"{text}\" is not a date like 2026-11-09.") from None
+
+
+def week_shift(week_start: str) -> int:
+    """How many days before its Monday a week begins: Sunday start 1, Saturday start 2."""
+    o = KEYS.index(week_start) if week_start in KEYS else 0
+    return 7 - o if o else 0
+
+
+def monday_for(today: str, week_start: str, which: str = "this") -> str:
+    """The Monday that names the week holding today ("this"), the one after ("next"), or a given Monday."""
+    if which not in ("this", "next"):
+        d = _date(which)
+        if d.weekday() != 0:
+            raise Refused(f"{which} is not a Monday. A week is named by its Monday.")
+        return d.isoformat()
+    d = _date(today) + dt.timedelta(week_shift(week_start))
+    monday = d - dt.timedelta(d.weekday())
+    return (monday + dt.timedelta(7 if which == "next" else 0)).isoformat()
+
+
+def day_date(monday: str, key: str, week_start: str) -> str:
+    o, s = KEYS.index(key), KEYS.index(week_start)
+    return (_date(monday) + dt.timedelta(o - (7 if s > 0 and o >= s else 0))).isoformat()
+
+
+def day_order(week_start: str) -> list[str]:
+    s = KEYS.index(week_start)
+    return [KEYS[(s + n) % 7] for n in range(7)]
+
+
+# ---------- shapes ----------
+
+def new_day(monday: str, key: str) -> dict:
+    return {"key": key, "date": day_date(monday, key, "mon"), "theme": "", "status": "empty", "post_dir": None,
+            "note": "", "ideas": []}
+
+
+def empty_board(monday: str) -> dict:
+    return {"schema": SCHEMA, "week": monday, "settings_ref": ".linkedin-content/settings.json",
+            "days": [new_day(monday, k) for k in KEYS], "not_picked": [], "journal_queue": [],
+            "doing": {"kind": "", "day": "", "n": 0, "total": 0, "since": ""}, "saved_at": "", "version": VERSION}
+
+
+def clean_idea(raw: object, where: str) -> dict:
+    """One idea in the fixed shape, or Refused naming what is wrong."""
+    if not isinstance(raw, dict):
+        raise Refused(f"{where}: an idea must be an object with a hook.")
+    unknown = sorted(set(raw) - set(IDEA_FIELDS))
+    if unknown:
+        raise Refused(f"{where}: unknown field \"{unknown[0]}\" in an idea.")
+    idea: dict = {"id": ""}
+    for f in IDEA_TEXT:
+        v = raw.get(f, "")
+        if not isinstance(v, str):
+            raise Refused(f"{where}: \"{f}\" must be text.")
+        if len(v) > TEXT_MAX:
+            raise Refused(f"{where}: \"{f}\" is longer than {TEXT_MAX:,} characters.")
+        idea[f] = v
+    if not idea["hook"].strip():
+        raise Refused(f"{where}: an idea needs a hook.")
+    if idea["funnel"] not in FUNNELS + ("",):
+        raise Refused(f"{where}: funnel must be top, middle or bottom, not \"{idea['funnel']}\".")
+    if not isinstance(raw.get("id", ""), str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,40}", raw.get("id", "")):
+        raise Refused(f"{where}: an idea id is letters, digits and dashes.")
+    idea["id"] = raw.get("id", "")
+    idea["state"] = raw.get("state", "open")
+    if idea["state"] not in ("open", "picked"):
+        raise Refused(f"{where}: state must be open or picked.")
+    for f in ("recommended", "own"):
+        if not isinstance(raw.get(f, False), bool):
+            raise Refused(f"{where}: \"{f}\" must be true or false.")
+        idea[f] = raw.get(f, False)
+    return idea
+
+
+def _day(board: dict, key: object) -> dict:
+    if key not in KEYS:
+        raise Refused(f"\"{key}\" is not a day. Use mon, tue, wed, thu, fri, sat or sun.")
+    for d in board["days"]:
+        if d["key"] == key:
+            return d
+    d = new_day(board["week"], str(key))
+    board["days"].append(d)
+    board["days"].sort(key=lambda x: KEYS.index(x["key"]))
+    return d
+
+
+def _find(board: dict, idea_id: object) -> tuple[dict, dict]:
+    for d in board["days"]:
+        for i in d["ideas"]:
+            if i["id"] == idea_id:
+                return d, i
+    raise Refused("That idea is no longer on the board. Reload the page.")
+
+
+def pick_of(day: dict) -> dict | None:
+    for i in day["ideas"]:
+        if i["state"] == "picked":
+            return i
+    return None
+
+
+def _settle(day: dict) -> None:
+    """Bring a day's status in line with its ideas after a pick, a move or new ideas."""
+    if day["status"] == "writing":
+        return
+    if pick_of(day) is None:
+        day["status"] = "ideas" if day["ideas"] else "empty"
+        day["post_dir"], day["note"] = None, ""
+    elif day["status"] in ("empty", "ideas"):
+        day["status"] = "picked"
+
+
+def _back_to_picked(day: dict) -> None:
+    """The pick changed, so a draft written for the old pick no longer counts."""
+    day["status"], day["post_dir"], day["note"] = "picked", None, ""
+
+
+def _not_writing(day: dict) -> None:
+    if day["status"] == "writing":
+        raise Refused(f"Claude is writing {NAMES[day['key']]} now. Wait until it has finished that day.")
+
+
+def _text(action: dict, what: str) -> str:
+    t = action.get("text")
+    if not isinstance(t, str) or not t.strip():
+        raise Refused(f"Type {what} first.")
+    if len(t) > TEXT_MAX:
+        raise Refused(f"That is longer than {TEXT_MAX:,} characters. Shorten it and try again.")
+    return t
+
+
+def _next_id(board: dict, key: str) -> str:
+    used = {i["id"] for d in board["days"] for i in d["ideas"]} | {x["idea"].get("id", "") for x in board["not_picked"]}
+    n = 1
+    while f"{key}-{n}" in used:
+        n += 1
+    return f"{key}-{n}"
+
+
+def _journal(board: dict, now: str, what: str, day: str = "", idea_id: str = "", text: str = "") -> None:
+    board["journal_queue"].append({"at": now, "what": what, "day": day, "idea_id": idea_id, "text": text})
+
+
+def check_action(action: object) -> dict:
+    """The shape of an action: a known type and only its own fields."""
+    if not isinstance(action, dict) or not isinstance(action.get("type"), str):
+        raise Refused("That request has no type. Reload the page.")
+    kind = action["type"]
+    if kind not in ACTIONS:
+        raise Refused(f"The board does not know the action \"{kind}\". Reload the page.")
+    unknown = sorted(set(action) - {"type", "week"} - set(ACTIONS[kind]))
+    if unknown:
+        raise Refused(f"The action \"{kind}\" has no field \"{unknown[0]}\". Reload the page.")
+    missing = [f for f in ACTIONS[kind] if f not in action and f != "week"]
+    if missing:
+        raise Refused(f"The action \"{kind}\" needs \"{missing[0]}\". Reload the page.")
+    return action
+
+
+# ---------- actions from the page ----------
+
+def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = None) -> dict:
+    """One action on a copy of the board. `shown` is the days on screen, for the actions that cover the week."""
+    a = check_action(action)
+    b = copy.deepcopy(board)
+    kind = a["type"]
+    days_on = [d for d in b["days"] if shown is None or d["key"] in shown]
+
+    if kind == "pick":
+        day = _day(b, a["day"])
+        _not_writing(day)
+        idea = next((i for i in day["ideas"] if i["id"] == a["idea_id"]), None)
+        if idea is None:
+            raise Refused(f"That idea is not on {NAMES[day['key']]} any more. Reload the page.")
+        if idea["state"] != "picked":
+            for i in day["ideas"]:
+                i["state"] = "open"
+            idea["state"] = "picked"
+            _back_to_picked(day)
+        _journal(b, now, "picked", day["key"], idea["id"], idea["hook"])
+
+    elif kind == "unpick":
+        day = _day(b, a["day"])
+        _not_writing(day)
+        idea = pick_of(day)
+        if idea is None:
+            raise Refused(f"Nothing is picked on {NAMES[day['key']]}.")
+        idea["state"] = "open"
+        _settle(day)
+        _journal(b, now, "pick removed", day["key"], idea["id"], idea["hook"])
+
+    elif kind == "move":
+        src, idea = _find(b, a["idea_id"])
+        dst = _day(b, a["to_day"])
+        if src["key"] == dst["key"]:
+            raise Refused(f"It is already on {NAMES[dst['key']]}.")
+        _not_writing(src)
+        _not_writing(dst)
+        src["ideas"].remove(idea)
+        origin = idea["moved_from"] or src["key"]
+        idea["moved_from"] = "" if origin == dst["key"] else origin
+        if idea["state"] == "picked":
+            if pick_of(dst) is not None:
+                idea["state"] = "open"
+            else:
+                _back_to_picked(dst)
+        dst["ideas"].insert(0, idea)
+        _settle(src)
+        _settle(dst)
+        _journal(b, now, "moved", dst["key"], idea["id"], f"{src['key']} to {dst['key']}")
+
+    elif kind == "own_idea":
+        day = _day(b, a["day"])
+        _not_writing(day)
+        text = _text(a, "your idea")
+        for i in day["ideas"]:
+            i["state"] = "open"
+        idea = clean_idea({"hook": text, "from": "you", "why": "Your own idea. It wins over the suggestions.",
+                           "why_now": "You added it.", "you_add": "Everything: it is yours."}, "Your idea")
+        idea.update({"id": _next_id(b, day["key"]), "state": "picked", "own": True})
+        day["ideas"].insert(0, idea)
+        _back_to_picked(day)
+        _journal(b, now, "own idea", day["key"], idea["id"], text)
+
+    elif kind == "answer":
+        day, idea = _find(b, a["idea_id"])
+        idea["answer"] = _text(a, "your answer")
+        _journal(b, now, "answered", day["key"], idea["id"], idea["answer"])
+
+    elif kind == "change_idea":
+        day, idea = _find(b, a["idea_id"])
+        _not_writing(day)
+        _journal(b, now, "asked to change an idea", day["key"], idea["id"], _text(a, "how to change it"))
+
+    elif kind == "more_ideas":
+        day = _day(b, a["day"])
+        _not_writing(day)
+        _set_aside(b, day)
+        _settle(day)
+        _journal(b, now, "asked for three other ideas", day["key"])
+
+    elif kind == "pick_recommended":
+        done = []
+        for day in days_on:
+            if day["status"] == "writing" or pick_of(day) is not None or not day["ideas"]:
+                continue
+            idea = next((i for i in day["ideas"] if i["recommended"] and not i["moved_from"]), day["ideas"][0])
+            idea["state"] = "picked"
+            _back_to_picked(day)
+            done.append(day["key"])
+        if not done:
+            raise Refused("Every day with ideas already has a pick.")
+        _journal(b, now, "picked the recommended ideas", text=", ".join(done))
+
+    elif kind == "put_back":
+        n = a["index"]
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(b["not_picked"]):
+            raise Refused("That idea is no longer in the list. Reload the page.")
+        day = _day(b, b["not_picked"][n]["day"])
+        _not_writing(day)
+        idea = b["not_picked"].pop(n)["idea"]
+        idea["state"], idea["recommended"] = "open", False
+        day["ideas"].append(idea)
+        _settle(day)
+        _journal(b, now, "put back", day["key"], idea["id"], idea["hook"])
+
+    elif kind == "set_days":
+        check_days(a["days"], a["week_start"])
+        _journal(b, now, "posting days changed", text=" ".join(k for k in KEYS if a["days"][k]) + f", week starts {a['week_start']}")
+
+    elif kind == "radar_ok":
+        _journal(b, now, "carried on with an older Radar digest")
+
+    elif kind == "plan_week":
+        if not isinstance(a["week"], str):
+            raise Refused("Plan my week needs the week. Reload the page.")
+        _journal(b, now, "asked to plan the week", text=a["week"])
+
+    elif kind == "write_drafts":
+        if any(d["status"] == "writing" for d in days_on):
+            raise Refused("Claude is already writing. Wait until it has finished.")
+        todo = [d["key"] for d in days_on if d["status"] == "picked"]
+        if not todo:
+            raise Refused("Pick an idea first.")
+        _journal(b, now, "asked for the drafts", text=", ".join(todo))
+
+    elif kind == "posted":
+        day = _day(b, a["day"])
+        _not_writing(day)
+        if pick_of(day) is None:
+            raise Refused(f"{NAMES[day['key']]} has no picked post to mark as posted.")
+        if day["status"] == "posted":
+            raise Refused(f"{NAMES[day['key']]} is already marked as posted.")
+        day["status"] = "posted"
+        _journal(b, now, "posted", day["key"], pick_of(day)["id"])
+
+    elif kind == "not_posted":
+        day = _day(b, a["day"])
+        if day["status"] != "posted":
+            raise Refused(f"{NAMES[day['key']]} is not marked as posted.")
+        day["status"] = "ready" if day["post_dir"] else "picked"
+        _journal(b, now, "not posted after all", day["key"])
+
+    b["saved_at"], b["version"] = now, VERSION
+    return b
+
+
+def _set_aside(board: dict, day: dict) -> None:
+    """Ideas he did not pick and did not write leave the day; they stay in the list under the board."""
+    keep = [i for i in day["ideas"] if i["state"] == "picked" or i["own"]]
+    for i in day["ideas"]:
+        if i not in keep:
+            board["not_picked"].append({"day": day["key"], "idea": i})
+    day["ideas"] = keep
+
+
+def check_days(days: object, week_start: object) -> None:
+    if not isinstance(days, dict) or set(days) != set(KEYS) or not all(isinstance(v, bool) for v in days.values()):
+        raise Refused("The posting days must say yes or no for each of the seven days.")
+    if not any(days.values()):
+        raise Refused("Keep at least one posting day.")
+    if week_start not in WEEK_STARTS:
+        raise Refused("The week starts on Sunday, Monday or Saturday.")
+
+
+def apply_settings(settings: dict, action: dict, today: str = "") -> dict:
+    """The two actions that change his settings and not the week."""
+    a = check_action(action)
+    s = copy.deepcopy(settings)
+    if a["type"] == "set_days":
+        check_days(a["days"], a["week_start"])
+        s["days"] = {k: a["days"][k] for k in KEYS}
+        s["week_start"] = a["week_start"]
+    elif a["type"] == "radar_ok":
+        s["radar_ok_until"] = (_date(today) + dt.timedelta(7)).isoformat() if today else ""
+    return s
+
+
+def clean_settings(raw: object) -> dict:
+    """Settings read from disk, with anything odd replaced by the default."""
+    s = default_settings()
+    if isinstance(raw, dict):
+        if raw.get("week_start") in WEEK_STARTS:
+            s["week_start"] = raw["week_start"]
+        if isinstance(raw.get("days"), dict):
+            for k in KEYS:
+                if isinstance(raw["days"].get(k), bool):
+                    s["days"][k] = raw["days"][k]
+        if isinstance(raw.get("radar_ok_until"), str):
+            s["radar_ok_until"] = raw["radar_ok_until"]
+    return s
+
+
+# ---------- Claude's way in ----------
+
+def put_ideas(board: dict, batch: object, now: str = "") -> dict:
+    """An IdeasBatch, checked whole. An idea whose id is already on the board replaces that idea where it is
+    (that is how "change this idea" is answered). Otherwise the day's unpicked ideas are set aside and the
+    new ones take their place."""
+    if not isinstance(batch, dict) or set(batch) - {"week", "days"}:
+        raise Refused("The batch must be {\"week\": \"<monday>\", \"days\": {...}} and nothing else.")
+    if batch.get("week") != board["week"]:
+        raise Refused(f"The batch is for week {batch.get('week')!r}, the board is for {board['week']}.")
+    if not isinstance(batch.get("days"), dict) or not batch["days"]:
+        raise Refused("The batch has no days.")
+    b = copy.deepcopy(board)
+    for key, entry in batch["days"].items():
+        if key not in KEYS:
+            raise Refused(f"\"{key}\" is not a day. Use mon, tue, wed, thu, fri, sat or sun.")
+        if not isinstance(entry, dict) or set(entry) - {"theme", "ideas"}:
+            raise Refused(f"{key}: a day is {{\"theme\": \"...\", \"ideas\": [...]}} and nothing else.")
+        if not isinstance(entry.get("theme", ""), str) or len(entry.get("theme", "")) > 200:
+            raise Refused(f"{key}: the theme must be a short text.")
+        ideas = entry.get("ideas")
+        if not isinstance(ideas, list) or not 1 <= len(ideas) <= 6:
+            raise Refused(f"{key}: give one to six ideas, three for a planned day.")
+        day = _day(b, key)
+        if day["status"] == "writing":
+            raise Refused(f"{key}: Claude is writing {NAMES[key]} now; its ideas cannot change.")
+        cleaned = [clean_idea(raw, f"{key}, idea {n + 1}") for n, raw in enumerate(ideas)]
+        on_board = {i["id"]: (d, i) for d in b["days"] for i in d["ideas"]}
+        fresh = [i for i in cleaned if not (i["id"] and i["id"] in on_board)]
+        for i in cleaned:
+            if i["id"] and i["id"] in on_board:
+                home, old = on_board[i["id"]]
+                i["state"], i["own"], i["moved_from"] = old["state"], old["own"], old["moved_from"]
+                i["answer"] = i["answer"] or old["answer"]
+                home["ideas"][home["ideas"].index(old)] = i
+        if fresh:
+            _set_aside(b, day)
+            if not any(i["recommended"] for i in fresh):
+                fresh[0]["recommended"] = True
+            for i in fresh:
+                i["state"], i["own"] = "open", False
+                if not i["id"] or i["id"] in on_board:
+                    i["id"] = ""
+                day["ideas"].append(i)
+                i["id"] = i["id"] or _next_id(b, key)
+        if "theme" in entry and entry["theme"]:
+            day["theme"] = entry["theme"]
+        _settle(day)
+    ids = [i["id"] for d in b["days"] for i in d["ideas"]]
+    if len(ids) != len(set(ids)):
+        raise Refused("Two ideas in the batch share an id.")
+    b["saved_at"], b["version"] = now, VERSION
+    return b
+
+
+def set_status(board: dict, day_key: str, status: str, post_dir: str | None = None, note: str | None = None,
+               now: str = "") -> dict:
+    if status not in STATUSES:
+        raise Refused(f"\"{status}\" is not a status. Use one of: {', '.join(STATUSES)}.")
+    b = copy.deepcopy(board)
+    day = _day(b, day_key)
+    if status not in ("empty", "ideas") and pick_of(day) is None:
+        raise Refused(f"{NAMES[day['key']]} has no picked idea, so it cannot be \"{status}\".")
+    if post_dir is not None:
+        parts = post_dir.replace("\\", "/").strip("/").split("/")
+        if parts[0] != "posts" or len(parts) < 2 or any(p in ("", ".", "..") for p in parts):
+            raise Refused("The post folder must be inside posts/, for example posts/2026-11-09-slug.")
+        day["post_dir"] = "/".join(parts)
+    if note is not None:
+        if len(note) > 200:
+            raise Refused("The note must be short.")
+        day["note"] = note
+    elif status != "picked":
+        day["note"] = ""
+    day["status"] = status
+    b["saved_at"], b["version"] = now, VERSION
+    return b
+
+
+def set_doing(board: dict, kind: str, day: str = "", n: int = 0, total: int = 0, now: str = "") -> dict:
+    if not re.fullmatch(r"[a-z][a-z_ -]{0,39}", kind or ""):
+        raise Refused("Say what Claude is doing in one or two plain lowercase words, or \"idle\".")
+    if day and day not in KEYS:
+        raise Refused(f"\"{day}\" is not a day. Use mon, tue, wed, thu, fri, sat or sun.")
+    if not (isinstance(n, int) and isinstance(total, int) and 0 <= n <= 99 and 0 <= total <= 99):
+        raise Refused("The counts must be small whole numbers.")
+    b = copy.deepcopy(board)
+    if kind == "idle":
+        b["doing"] = {"kind": "", "day": "", "n": 0, "total": 0, "since": ""}
+    else:
+        b["doing"] = {"kind": kind, "day": day, "n": n, "total": total, "since": now}
+    b["saved_at"], b["version"] = now, VERSION
+    return b
+
+
+def take_journal(board: dict, now: str = "") -> tuple[dict, list]:
+    b = copy.deepcopy(board)
+    lines, b["journal_queue"] = b["journal_queue"], []
+    b["saved_at"] = now
+    return b, lines
+
+
+def recover(board: dict, now: str) -> dict:
+    """A day left "writing" by a run that stopped goes back to picked, marked "not finished"."""
+    writing = [d for d in board["days"] if d["status"] == "writing"]
+    if not writing:
+        return board
+    doing = board["doing"]
+    stale = not doing["kind"]
+    if not stale and doing["since"] and now:
+        try:
+            age = dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(doing["since"])
+            stale = age > dt.timedelta(minutes=STALE_MINUTES)
+        except ValueError:
+            stale = True
+    if not stale:
+        return board
+    b = copy.deepcopy(board)
+    for d in b["days"]:
+        if d["status"] == "writing":
+            d["status"], d["note"] = "picked", "not finished"
+    b["doing"] = {"kind": "", "day": "", "n": 0, "total": 0, "since": ""}
+    return b
+
+
+# ---------- the 1.8.0 week file ----------
+
+OLD_STATUS = {"planned": "picked", "texts shown": "draft_ready", "text picked": "text_approved",
+              "visuals shown": "visual_ready", "ready": "ready", "published": "posted"}
+
+
+def _old_hook(cell: str) -> tuple[str, bool]:
+    """The line to show for a 1.8.0 idea cell, and whether it was still "(to pick)"."""
+    text = cell.strip()
+    to_pick = text.lower().startswith("(to pick)")
+    if to_pick:
+        text = text[9:].strip()
+    m = re.search(r"Hook:\s*\"([^\"]+)\"", text) or re.match(r"\"([^\"]+)\"", text)
+    return (m.group(1) if m else text)[:TEXT_MAX], to_pick
+
+
+def from_old_week(monday: str, rows: list[dict], not_picked: list[dict], post_dirs: dict[str, str]) -> dict:
+    """A board built from a 1.8.0 week table. rows: {day, label, idea, funnel, format, status}."""
+    b = empty_board(monday)
+    for r in rows:
+        key = str(r.get("day", ""))[:3].lower()
+        if key not in KEYS or not str(r.get("idea", "")).strip():
+            continue
+        day = _day(b, key)
+        hook, to_pick = _old_hook(str(r["idea"]))
+        low = str(r.get("status", "")).lower()
+        status = next((new for old, new in OLD_STATUS.items() if low.startswith(old)), "picked")
+        funnel = str(r.get("funnel", "")).strip().lower()
+        idea = clean_idea({"hook": hook, "why": str(r["idea"]).strip()[:TEXT_MAX], "from": "your 1.8.0 week plan",
+                           "format": str(r.get("format", "")).strip()[:TEXT_MAX],
+                           "funnel": funnel if funnel in FUNNELS else ""}, key)
+        idea.update({"id": _next_id(b, key), "state": "open" if to_pick else "picked", "recommended": True})
+        day["theme"] = str(r.get("label", "")).strip()[:200]
+        day["ideas"].append(idea)
+        day["status"] = "ideas" if to_pick else status
+        if not to_pick and status != "picked":
+            day["post_dir"] = post_dirs.get(day["date"])
+    for x in not_picked:
+        key = str(x.get("day", ""))[:3].lower()
+        if key not in KEYS or not str(x.get("idea", "")).strip():
+            continue
+        day = _day(b, key)
+        hook, _ = _old_hook(str(x["idea"]))
+        idea = clean_idea({"hook": hook, "why": str(x["idea"]).strip()[:TEXT_MAX], "from": "your 1.8.0 week plan"}, key)
+        idea["id"] = _next_id(b, key)
+        day["ideas"].append(idea)
+        _settle(day)
+    return b
+
+
+# ---------- what the page draws ----------
+
+def view(board: dict, settings: dict, today: str, which: str) -> dict:
+    """The board as the page shows it: his posting days in his order, and mid-week only the days left."""
+    v = copy.deepcopy(board)
+    start = settings["week_start"]
+    by_key = {d["key"]: d for d in v["days"]}
+    days = []
+    for key in day_order(start):
+        if not settings["days"].get(key):
+            continue
+        d = by_key.get(key) or new_day(v["week"], key)
+        d["date"] = day_date(v["week"], key, start)
+        if which == "this" and d["date"] <= today:
+            continue
+        days.append(d)
+    v["days"] = days
+    mix = {f: 0 for f in FUNNELS}
+    for d in days:
+        p = pick_of(d)
+        if p and p["funnel"] in mix:
+            mix[p["funnel"]] += 1
+    v.update({"settings": settings, "mix": mix, "today": today, "which": which})
+    return v

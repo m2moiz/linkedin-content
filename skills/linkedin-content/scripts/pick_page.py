@@ -534,6 +534,18 @@ def validate(spec: dict) -> None:
     if spec.get("package"):
         check_claims("package", spec["package"]["post"], spec["package"].get("claims"), final=True)
         check_reviews("package", spec["package"].get("reviews"))
+        fs = spec["package"].get("final_score")
+        if fs is not None:
+            if not isinstance(fs.get("text"), (int, float)) or not isinstance(fs.get("bar"), (int, float)):
+                raise SpecError("package: final_score needs the text's score and his bar as numbers")
+            vt, vp = fs.get("visual_checks_total"), fs.get("visual_checks_passed")
+            if (vt is None) != (vp is None) or (vt is not None and not (isinstance(vt, int) and isinstance(vp, int) and 0 <= vp <= vt)):
+                raise SpecError("package: final_score counts the visual checks that passed out of the checks run, both whole numbers")
+        for h in spec["package"].get("hooks", []):
+            if not (h.get("label") and h.get("text")):
+                raise SpecError("package: each other hook needs a label and its text")
+            if h.get("score") is not None and h["score"] < 3:
+                raise SpecError(f"package: hook {h['label']} scores {h['score']} of 5; under 3 is never shown")
     if len(spec.get("commands", [])) > 6:
         raise SpecError("commands: at most 6")
     if len(spec.get("applied", [])) > 4:
@@ -1328,7 +1340,24 @@ def render_package(pk: dict, author: dict) -> str:
     preview = li_post(author, pk["post"], pk.get("image", ""), "The image for this post", pages=pk.get("pages"),
                       doc_title=pk.get("doc_title", ""), claims=pk.get("claims"))
     side = _alert(pk.get("ask_you", ""), pk.get("ask_why", ""))
+    fs = pk.get("final_score")
+    if fs:  # one more score before he posts, on the text and the visual together
+        line = f"{_num(fs['text'])} out of 10 for the text"
+        if fs.get("visual_checks_total"):
+            line += f", {fs['visual_checks_passed']} of {fs['visual_checks_total']} checks passed on the visual"
+        line += f". Your bar is {_num(fs['bar'])}."
+        if fs["text"] < fs["bar"] or (fs.get("visual_checks_total") and fs["visual_checks_passed"] < fs["visual_checks_total"]):
+            line += " Under your bar: look at it once more before you post."
+        side += el("section", "box", el("h2", "box-title", "Final score before you post") + el("p", "box-meta", esc(line)), ' data-c="the final score"')
     side += _copy_box("The post", pk["post"], "Copy the post", f"{len(pk['post']):,} characters. The text is in the preview.", show=False)
+    if pk.get("hooks"):  # the hook can still be swapped at the very end
+        items = []
+        for h in pk["hooks"]:
+            meta = " · ".join(x for x in (f"{h['score']} of 5" if h.get("score") is not None else "",
+                                          f"lacks {h['lacks']}" if h.get("lacks") else "") if x)
+            items.append(el("li", "hk-li", el("p", "hk-text", esc(h["text"])) + _phrase_btn(f"hook {h['label']}", f"Use hook {h['label']}")
+                            + (el("p", "hk-meta", esc(meta)) if meta else ""), f' data-c="hook {esc(h["label"])}"'))
+        side += el("section", "box", el("h2", "box-title", "Other hooks, until you post") + el("ul", "hk", "".join(items)), ' data-c="other hooks"')
     if pk.get("first_comment"):
         side += _copy_box("First comment", pk["first_comment"], "Copy the comment")
     if pk.get("claims"):

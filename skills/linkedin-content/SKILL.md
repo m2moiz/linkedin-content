@@ -1,15 +1,15 @@
 ---
 name: linkedin-content
-description: Plan a week of LinkedIn posts and make each one, in the author's voice, from his LinkedIn folder. Use when the author says "set me up", "plan next week", "plan this week", "just one post", "next post", "write the week", "another three", "what did you learn", or asks for a post, carousel or infographic for SAP partner executives. Reads his Radar digest, rules, facts and brand; shows three choices at each step, as pages shown beside the chat; learns from what he says and from every post it makes. Never posts, never opens LinkedIn.
+description: Plan a week of LinkedIn posts and make each one, in the author's voice, from his LinkedIn folder. Use when the author says "set me up", "open my week board", "plan my week", "write my drafts", "plan next week", "plan this week", "just one post", "next post", "write the week", "another three", "what did you learn", or asks for a post, carousel or infographic for SAP partner executives. Reads his Radar digest, rules, facts and brand; shows the whole week on a board he clicks, three ideas a day, and each post on its own pages; learns from what he says and from every post it makes. Never posts, never opens LinkedIn.
 metadata:
-  version: "1.8.0"
+  version: "2.0.0"
   tier: portable
   owner: moiz
-  provenance: "Built for one author's LinkedIn in Claude Cowork. His rules, facts and words live in his LinkedIn folder, never in this skill."
+  provenance: "Built for one author's LinkedIn, run in the Code tab of Claude Desktop or any Claude Code session on his own computer, with a week board served from that computer. His rules, facts and words live in his LinkedIn folder, never in this skill."
   requires_bins: python3
   requires_env: none
-  requires_packages: "py:playwright (optional, for PNG and PDF export; HTML is written without it)"
-  requires_setup: "Unzip the LinkedIn folder next to his Radar digests and point Cowork at it. No install step."
+  requires_packages: "none at run time (standard library only). py:playwright is used for PNG and PDF when present; otherwise scripts/shoot.py uses Microsoft Edge, Google Chrome or Brave"
+  requires_setup: "Python 3.10 or later on his computer. A session opened on his LinkedIn folder, in Auto mode. One browser (Edge, Chrome or Brave) for picture files. The older copy of the plugin switched off."
 ---
 
 # LinkedIn content
@@ -18,7 +18,7 @@ You are working for the author, in his LinkedIn folder, on his computer. He is t
 
 ## Find the folder
 
-The LinkedIn folder is the one that holds `LINKEDIN.md`: the folder Cowork is pointed at, or a parent. Work in that one folder only; never ask for access to another LinkedIn folder on his computer, even one with the same files. All paths below are relative to it. If there is no `LINKEDIN.md`, say so and stop; do not create one.
+The LinkedIn folder is the one that holds `LINKEDIN.md`: the folder the session was opened on, or a parent. Work in that one folder only; never ask for access to another LinkedIn folder on his computer, even one with the same files. All paths below are relative to it. If there is no `LINKEDIN.md`, say so and stop; do not create one.
 
 No folder with `LINKEDIN.md` in reach: ask where it is, once, and ask for access to that folder (`references/onboarding.md`, section 0). Never guess a path.
 
@@ -29,8 +29,9 @@ Before any stage, read `rules.md`, `facts.md`, `voice.md`, `pillars.md` and the 
 | He says | Stage | Read | Do | Stop when |
 |---|---|---|---|---|
 | "Set me up", "what do you still need from me", or any first request while `scripts/onboarding_status.py` says `ready: false` | 0 | `references/onboarding.md` | one page of what only he can give (headline, photo, Radar, facts to confirm, stories, consents, offers, coaching notes), then one question at a time, each skippable, each answer written to its file | he says later, or nothing is left |
-| "This week", "where am I", or a session opened with no request | home | `references/pick-page.md`, This week | `scripts/week_days.py --board`: the week's days with their status and one big next step, as a page | he presses the next step or says something |
-| "Plan next week", "plan this week", "just one post" | A | `references/week-plan.md` | the days from today's date (`scripts/week_days.py`: Monday to Thursday asks rest of this week or next week); the direction on one page, then one day at a time: three ideas on a pick page, his pick, next day; write `weeks/<monday>.md`; "just one post" goes straight to the next day's three ideas | at the direction, then at each day's pick |
+| "This week", "open my week board", "where am I", or a session opened with no request | home | `references/board.md` | start the week board (`scripts/board_server.py start`) and say its address in one line. The board shows every day he posts with three ideas each; he picks, moves and adds there | he presses a button on the board or says something |
+| "Plan my week", "write my drafts", "three other ideas", "change this idea", or any message that comes from the board | board | `references/board.md` | the batch flow: ideas for every day in one pass, drafts for every picked day in one run with no question in between | when the batch is done |
+| "Plan next week", "plan this week" typed in the chat with no board open, "just one post" | A | `references/week-plan.md`; with the board open, `references/board.md` | the days from today's date (`scripts/week_days.py`: Monday to Thursday asks rest of this week or next week); the direction on one page, then one day at a time: three ideas on a pick page, his pick, next day; write `weeks/<monday>.md`; "just one post" goes straight to the next day's three ideas | at the direction, then at each day's pick |
 | "Next post" or "write the week" | B | `references/writing.md`, `critique.md`, `visuals.md` | three drafts (each shown as a LinkedIn post, with a place for his comments) → his pick → refining: critique, humanizer, fact check, final gate, every version kept, on the refining page → his OK → visual assets: three in the recommended format, a tab per other format → his pick → the finished post page and package in `posts/<date>-<slug>/` | at the drafts, at refining, at the visual assets |
 | "What did you learn?", or at the end of a session | C | `references/learn.md` | quote him in `journal.md` as he speaks; at the end, in the chat, propose rules and facts, each with his quote | he says yes or no per line |
 
@@ -45,7 +46,7 @@ Before any stage, read `rules.md`, `facts.md`, `voice.md`, `pillars.md` and the 
 - Three choices at every pick, each a real option, no two alike. "Another three" means three new angles, after one question on what was wrong. After two rounds, ask him for the angle instead of guessing.
 - Change only what he named. "2, shorter" shortens version 2 and returns the whole post; nothing else moves.
 - Facts come only from `facts.md` or a dated public source, and every claim on a page carries its source and link (`claims`, `references/pick-page.md`). A missing fact becomes `[ask you: …]` in the draft and a question in the delivery block. Never a plausible number, year, role, client or scene.
-- Every pick is a page he sees beside the chat: publish it with the host's artifact tool (`references/pick-page.md`, section on the chat line), never only a path. Every pick is a page (`references/pick-page.md`) in the same frame every time: the five stages across the top (plan the week, drafts, refining, visual assets, finished posts), the week's days on the left with their status, the recommended option first as number 1, and the phrases he can type. The chat carries two sentences, then the host's question tool when it has one.
+- Every pick is a page he can open from the week board: the board server serves it (`references/board.md`), and the chat carries one line with what to decide and never only a file path. Every post pick is a page (`references/pick-page.md`) in the same frame every time: the five stages across the top (plan the week, drafts, refining, visual assets, finished posts), the week's days on the left with their status, the recommended option first as number 1, and the phrases he can type. The chat carries two sentences, then the host's question tool when it has one.
 - Nothing he sees carries machinery: no stage letters, script names, JSON, check codes, slot codes or file paths beyond the post or week folder. His vocabulary, his dates.
 - At most one question per step, and never one his folder already answers (`facts.md`, `rules.md`, `people.json`, `brand.md`, `journal.md`). Every draft and every pick page says which of his rules and past corrections it applied, with dates.
 - Every check he is told about has its record in the post's `reviews/` folder: the critique by the critic agent, the fact check by the fact-check agent (`references/agents/`), each with who, how separate and when. Every claim on the refining and finished pages shows the source's own sentence and the verdict; `pick_page.py` and `check_post.py` refuse a page or a post without them.
@@ -71,5 +72,8 @@ After every package, write `posts/<date>-<slug>/run.json` (format in `references
 - `python3 <skill>/scripts/onboarding_status.py <LinkedIn folder>`: what he still needs to give, before any first plan and on "set me up".
 - `python3 <skill>/scripts/settings.py <LinkedIn folder> [--add <path> --note "..." | --remove <path> | --granola connected|no]`: the reference folders he wants read and whether Granola is connected, kept in `settings.md` in his folder.
 - `python3 <skill>/scripts/check_folder.py <LinkedIn folder>`: run once if a file seems missing.
+- `python3 <skill>/scripts/board_server.py start <LinkedIn folder>`: the week board. Prints its port and token; `stop` ends it.
+- `python3 <skill>/scripts/board_cli.py <put-ideas|set-status|doing|take-journal|state> <LinkedIn folder> ...`: the only way to change what the board shows (`references/board.md`). Never edit its file by hand.
+- `python3 <skill>/scripts/shoot.py <page.html> <out.png|out.pdf>`: a picture or PDF with a browser already on his computer, when `render.py` wrote none. `--check` says which browsers it found.
 
 Use `<skill>` as the absolute path of this skill. Scripts never read LinkedIn, never write outside the given folders.

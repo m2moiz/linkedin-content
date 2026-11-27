@@ -1,16 +1,6 @@
 {
-  "description": "The LinkedIn skill never opens LinkedIn: block any fetch, browser or shell call aimed at linkedin.com.",
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "WebFetch|Bash|PowerShell|mcp__.*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/no_linkedin.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\""
-          }
-        ]
-      }
-    ]
-  }
+  "description": "The LinkedIn tool never opens LinkedIn. The rule is enforced by the bridge in register.js on every system; hooks/no_linkedin.py holds the same rule for hosts that run command hooks.",
+  "modules": [
+    "./register.js"
+  ]
 }

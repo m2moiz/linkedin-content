@@ -1,5 +1,7 @@
 # Stage A: plan the week
 
+With the week board open, the whole week is planned in one pass and saved to the board: follow `references/board.md`, sections "Plan the week" and "One day again". Reading the sources (section 1), what an idea is (section 2) and the week file (section 5) apply as written here. The direction page and the day by day stops (sections 3 and 4) apply only without a board, and to "just one post". Sunday is a normal posting day whenever the board's Days setting includes it.
+
 "Plan next week", "plan this week", "plan the rest of the week". Once per week, when he asks. Target: ten minutes of his time, one day on screen at a time.
 
 ## 0. Which days
