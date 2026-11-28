@@ -186,6 +186,9 @@ def main(argv: list[str]) -> int:
     size = "1080x1350"
     if "--size" in argv:
         i = argv.index("--size")
+        if i + 1 >= len(argv):
+            print(__doc__)
+            return 2
         size = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
     if len(argv) != 2:

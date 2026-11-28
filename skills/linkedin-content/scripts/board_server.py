@@ -368,14 +368,15 @@ class Desk:
                 todo = [d for d in new["days"] if d["key"] in shown and d["status"] == "picked" and not self._day_busy(monday, d["key"])] if kind == "write_drafts" else []
                 if kind == "write_drafts" and not todo:
                     raise state.Refused("Everything you picked is already being written.")
-                if kind in state.SETTINGS_ACTIONS:
-                    store.write_settings(self.folder, state.apply_settings(settings, a, today))
+                new_settings = state.apply_settings(settings, a, today) if kind in state.SETTINGS_ACTIONS else None
             except state.Refused as e:
                 store.log(self.folder, "refused", str((action or {}).get("type", "?") if isinstance(action, dict) else "?")[:40],
                           "-", self.version)
                 store.trace(self.folder, "refused", type=str((action or {}).get("type", "?") if isinstance(action, dict) else "?")[:40], why=str(e)[:200])
                 raise e
             store.write_board(self.folder, new)
+            if new_settings is not None:
+                store.write_settings(self.folder, new_settings)
             store.log(self.folder, "action", kind, str(a.get("day") or a.get("to_day") or a.get("idea_id") or "-"), self.version)
             store.trace(self.folder, "action", type=kind, day=str(a.get("day") or a.get("to_day") or ""), idea=str(a.get("idea_id") or ""), week=monday,
                         ms=round((time.perf_counter() - began) * 1000, 1))
@@ -675,7 +676,8 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
             except (OSError, UnicodeDecodeError):
                 return self.send_text(404, f"Could not read {rel}.")
             tag = f'<script src="/assets/bridge-old-pages.js?t={ptoken}" data-page="{rel.replace(chr(34), "")}"></script>'
-            at = html.lower().rfind("</body>")
+            ends = list(re.finditer(r"</body\s*>", html, re.IGNORECASE))  # lower() changes the length of some letters
+            at = ends[-1].start() if ends else -1
             html = html[:at] + tag + html[at:] if at >= 0 else html + tag
             self.send_bytes(200, html.encode("utf-8"), ctype, {"Content-Security-Policy": PAGE_CSP})
 
@@ -837,7 +839,22 @@ def live(folder: Path) -> dict | None:
 
 
 def run(folder: Path) -> None:
-    srv = serve(folder)
+    # Why a server could not start is written to a small file by the server itself, and the file is closed at
+    # once. Handing the server an open file for its errors kept that file held for the server's whole life on
+    # Windows, so his folder could not be moved or cleaned up (seen on Windows 11, 28 Nov 2026).
+    error_file = store.our_dir(folder) / "server-error.log"
+    try:
+        srv = serve(folder)
+    except BaseException as e:
+        try:
+            error_file.write_text(f"{type(e).__name__}: {e}\n", encoding="utf-8")
+        except OSError:
+            pass
+        raise
+    try:
+        error_file.unlink()
+    except OSError:
+        pass
     try:
         while srv.thread.is_alive():
             srv.thread.join(0.5)
@@ -895,6 +912,7 @@ def _start_one(folder: Path, info: dict | None) -> dict:
             flags["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         else:
             flags["start_new_session"] = True
+        error_file = store.our_dir(folder) / "server-error.log"  # written by the server itself if it cannot start
         subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", str(folder)], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
         for _ in range(100):
@@ -903,7 +921,13 @@ def _start_one(folder: Path, info: dict | None) -> dict:
             if info is not None:
                 break
         else:
-            raise SystemExit("The board server did not start.")
+            why = ""
+            try:
+                said = [ln.strip() for ln in error_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+                why = " " + said[-1][:300] if said else ""
+            except OSError:
+                pass
+            raise SystemExit("The board server did not start." + why)
     return info
 
 

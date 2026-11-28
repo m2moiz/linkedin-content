@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.2.1"
+VERSION = "2.2.3"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -202,6 +202,7 @@ def _next_id(board: dict, key: str) -> str:
 
 def _journal(board: dict, now: str, what: str, day: str = "", idea_id: str = "", text: str = "") -> None:
     board["journal_queue"].append({"at": now, "what": what, "day": day, "idea_id": idea_id, "text": text})
+    del board["journal_queue"][:-300]  # weeks of picking with no draft run: the newest 300 are kept
 
 
 def check_action(action: object) -> dict:

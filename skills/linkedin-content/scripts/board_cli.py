@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             raise state.Refused(f"Not a LinkedIn folder (no LINKEDIN.md): {folder}")
         if a.cmd == "put-ideas":
             try:
-                with open(a.file, encoding="utf-8") as f:
+                with open(a.file, encoding="utf-8-sig") as f:  # Windows PowerShell puts a byte order mark first
                     batch = json.load(f)
             except OSError:
                 raise state.Refused(f"Could not read {a.file}.") from None

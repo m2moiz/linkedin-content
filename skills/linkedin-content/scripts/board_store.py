@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import time
 import re
 from pathlib import Path
 
@@ -46,11 +47,20 @@ def _write_whole(path: Path, text: str) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # one temp name per program, so two never share it
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    os.replace(tmp, path)
+    # Windows refuses to replace a file while another program is reading it (seen on Windows 11, 28 Nov 2026,
+    # with server.json). The reader is done within a moment, so the replace is tried again a few times.
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def _read_json(path: Path) -> object:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:  # Windows PowerShell puts a byte order mark first
         return json.load(f)
 
 
@@ -190,10 +200,18 @@ def write_active(folder: Path, monday: str) -> None:
 def log(folder: Path, *parts: str) -> None:
     """One line in board.log: the time, then what happened. Never any post text."""
     line = "\t".join([dt.datetime.now().isoformat(timespec="seconds")] + [str(p).replace("\t", " ").replace("\n", " ") for p in parts])
-    with open(our_dir(folder) / "board.log", "a", encoding="utf-8", newline="\n") as f:
+    p = our_dir(folder) / "board.log"
+    with open(p, "a", encoding="utf-8", newline="\n") as f:
         f.write(line + "\n")
+    try:
+        if p.stat().st_size > LOG_MAX:  # the older half goes, so the file never grows for ever
+            kept = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            _write_whole(p, "\n".join(kept[len(kept) // 2:]) + "\n")
+    except OSError:
+        pass
 
 
+LOG_MAX = 400_000  # bytes of board.log, about 5,000 lines
 TRACE_MAX = 2_000_000  # bytes; past this the older half is dropped
 
 
@@ -232,11 +250,18 @@ def read_server(folder: Path) -> dict | None:
         data = _read_json(p) if p.is_file() else None
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) and "port" in data and "token" in data else None
+    ok = (isinstance(data, dict) and isinstance(data.get("port"), int) and not isinstance(data.get("port"), bool)
+          and 0 < data["port"] < 65536 and isinstance(data.get("token"), str) and data["token"])
+    return data if ok else None
 
 
 def write_server(folder: Path, info: dict) -> None:
-    _write_whole(our_dir(folder) / "server.json", json.dumps(info) + "\n")
+    p = our_dir(folder) / "server.json"
+    _write_whole(p, json.dumps(info) + "\n")
+    try:
+        os.chmod(p, 0o600)  # it holds the token: for him alone (no effect on Windows, where the folder is his own)
+    except OSError:
+        pass
 
 
 def clear_server(folder: Path, pid: int | None = None) -> None:

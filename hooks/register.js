@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.2.1'
+const VERSION = '2.2.3'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -263,13 +263,17 @@ function readServerAnswer(stdout) {
 // Fields that go into the instruction line are cut down to plain names, so a field cannot carry instructions.
 function plainName(value, extra) {
   const kept = String(value === undefined || value === null ? '' : value).replace(extra ? /[^\w./-]/g : /[^\w-]/g, '')
-  return kept.slice(0, extra ? 200 : 40)
+  if (!extra) return kept.slice(0, 40)
+  // A page name is weeks/<week>/<file>.html or posts/<folder>/.../<file>.html and nothing else: no "..", no
+  // sentence written with underscores where a folder name should be (review finding F20).
+  const isPage = /^(weeks|posts)\/[\w.-]{1,60}(\/[\w.-]{1,60}){0,3}\.html$/.test(kept) && !kept.includes('..')
+  return isPage ? kept.slice(0, 200) : ''
 }
 
 function quoted(text) {
   const words = String(text === undefined || text === null ? '' : text).slice(0, 2000)
   if (!words.trim()) return ''
-  return '\n\n' + WORDS_LINE + '\n' + words.split(/\r?\n/).map((line) => '> ' + line).join('\n')
+  return '\n\n' + WORDS_LINE + '\n' + words.split(/\r\n?|\n|\u2028|\u2029|\u0085|\v|\f/).map((line) => '> ' + line).join('\n')
 }
 
 // Where things are, so the model never has to search the disk for the skill or his folder.

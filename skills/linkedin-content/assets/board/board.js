@@ -444,7 +444,7 @@ function act(a, id, k) {
   else if (a === 'missto') { var to = day(k); send({ type: 'move', idea_id: id, to_day: k }, 'Moved to ' + NAMES[k] + (to ? ' ' + dayNum(to) : '') + '. Saved.'); return; }
   else if (a === 'missdrop') { UI.moving['missed-' + k] = false; send({ type: 'unpick', day: k }, NAMES[k] + ': dropped. Saved.'); return; }
   else if (a === 'retryjob') { send({ type: 'retry_job', id: +id }, 'Asked again. Saved.'); return; }
-  else if (a === 'canceljob') { send({ type: 'cancel_job', id: +id }, 'Taken back.'); return; }
+  else if (a === 'canceljob') { UI.said[+id] = 1; send({ type: 'cancel_job', id: +id }, 'Taken back.'); return; }  /* a job he took back is never announced as done */
   else if (a === 'linkfolder') { send({ type: 'link_folder' }, 'Claude will ask you for the folder in the chat.'); return; }
   else if (a === 'add') { UI.adding[k] = !UI.adding[k]; focusId = UI.adding[k] ? 'add-' + k : 'own-' + k; }
   else if (a === 'saveadd') {
