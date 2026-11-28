@@ -74,6 +74,23 @@ html,body{background:#fff;width:1080px;min-height:1350px}
 .strong{font-weight:600;color:var(--ink)}
 .swipe{font-size:22px;line-height:1.3;font-weight:700;letter-spacing:3px;text-align:right;color:var(--ink)}
 .cmp-label.large{font-size:40px;line-height:1.15}.cmp-cell.large{font-size:36px;line-height:1.28}
+
+/* depth (2.3.0): he found the pictures flat. The page is tinted, each row sits on a white card that lifts off it,
+   the numbers stand in a badge, and tiles, columns and the footer cast a shadow. Text positions are unchanged. */
+html,body{background:#EEF1F7}
+.slide{background:linear-gradient(165deg,#F8F9FC 0%,#EBEFF6 100%)}
+.row-card{background:#fff;border-radius:22px;box-shadow:0 2px 4px rgba(18,26,43,.05),0 14px 32px rgba(18,26,43,.10)}
+.line{background:transparent}
+.number{display:flex;align-items:center;justify-content:center;padding-top:0;background:#FFF4E0;border-radius:18px;color:var(--accent-dark)}
+.footer-bg{box-shadow:0 10px 26px rgba(18,26,43,.22)}
+.tile-bg,.cmp-head-bg,.flow-bg{background:#fff;box-shadow:0 2px 4px rgba(18,26,43,.05),0 12px 28px rgba(18,26,43,.10)}
+.tile-bg.on{background:var(--ink);box-shadow:0 12px 28px rgba(18,26,43,.28)}
+.cmp-head-bg.on,.flow-bg.on{background:#FFF7EA}
+.cmp-result-bg{background:#fff;box-shadow:0 6px 16px rgba(18,26,43,.10)}
+.cmp-result-bg.on{background:var(--accent);box-shadow:0 10px 22px rgba(232,150,30,.40)}
+.action-bg{box-shadow:0 10px 24px rgba(232,150,30,.18)}
+.chip{background:#fff}
+.bar{border-radius:3px}
 </style>
 </head>
 <body>

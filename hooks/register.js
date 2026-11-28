@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.2.6'
+const VERSION = '2.3.0'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines

@@ -55,6 +55,13 @@ def region(cls, x, y, w, h, text="", raw=False, more="", name=""):
     return f'<div class="region {cls}"{field} style="{geo}">{text if raw else esc(text)}</div>\n'
 
 
+def row_card(y, content_h, room):
+    """A white card behind one row, from 48 to 1032 across. It holds no text, so the overlap check and the
+    pointing boxes pass it by. `room` is the free space to the next row: the card never reaches into it."""
+    pad = max(3, min(16, room / 2 - 4))
+    return region("row-card", 48, y - pad, 984, content_h + 2 * pad)
+
+
 def text_w(text, size, heading=False, ls=0):
     """Width in px from the font's advance widths plus letter-spacing; kerning is ignored (about 1 percent)."""
     adv = METRICS["Heading" if heading else "Body"]
@@ -203,6 +210,7 @@ def checklist_rows(s, top):
         rows = [(*r[:3], r[3] + spread, *r[4:]) for r in rows]
     for i, (it, (size, body_h, fs, step, ts, title_h, body_top, flag_h)) in enumerate(zip(items, rows)):
         step, nm = step - cut, f"row{i + 1}-"
+        out.append(row_card(y, step - (gap - cut) - spread, gap - cut + spread))
         out.append(region(f"number check-number {tag}", 72, y - 2, (76, 76, 84, 84)[k], (84, 84, 92, 100)[k],
                           f"{int(it.get('n', i + 1)):02d}", name=nm + "number"))
         out.append(region(f"item-title check-title {tag}", 158, y, 850, title_h, it.get("title"),
@@ -236,6 +244,7 @@ def list_rows(s, fmt, top):
     y, out, box = top + max(0, (avail - total) / 2), [], []
     for i, (it, (ts, title_h, bs, body_h, note_h, step)) in enumerate(zip(items, rows)):
         nm = f"row{i + 1}-"
+        out.append(row_card(y, step - 24, 24))
         if it.get("n", i + 1):  # "n": 0 shows no number, for a page that is not part of a sequence
             out.append(region("number", 72, y + 2, 64, 70, f"{int(it.get('n', i + 1)):02d}", name=nm + "number"))
         out.append(region("item-title", 158, y, 850, title_h, it.get("title"), more=f"font-size:{ts}px", name=nm + "title"))
@@ -285,6 +294,7 @@ def compare_parts(s, top):
         step = min(step, 300)
     for i, it in enumerate(items):
         y, nm = rows_top + i * step, f"row{i + 1}-"
+        rows.append(region("row-card", 48, y - 8, 984, step - 8))  # each compared row on its own card
         rows.append(region("cmp-num", lx, y + 4, lw, 24, f"{int(it.get('n', i + 1)):02d}", name=nm + "number"))
         rows.append(region(f"cmp-label {tag}", lx, y + 28, lw, step - 31, it.get("label") or it.get("title"), name=nm + "label"))
         for j, (side, x) in enumerate(zip(("left", "right"), xs)):
@@ -296,7 +306,8 @@ def compare_parts(s, top):
         rows.append(region("cmp-num", lx, pill_top + 14, lw, 40, result.get("label") or "RESULT", name="result-label"))
         for j, (side, x) in enumerate(zip(("left", "right"), xs)):
             on = " on" if j == hi else ""
-            rows.append(region("cmp-result-bg" + on, x, pill_top, cw, pill_h))
+            if str(result.get(side) or "").strip():  # a column with no result gets no empty box
+                rows.append(region("cmp-result-bg" + on, x, pill_top, cw, pill_h))
             rows.append(region("cmp-result" + on, x + 16, pill_top + (pill_h - text_h) / 2, cw - 32, text_h, result.get(side),
                                more=f"font-size:{rs}px", name=f"result-{side}"))
     return "".join(heads), "".join(rows)
