@@ -370,12 +370,12 @@ function announce(before, now) {
 function setState(s) {
   UI.skew = s.now ? Date.now() - ms(s.now) : 0;
   announce(S, s);
-  S = s; UI.switching = false;
+  S = s;
   (s.waiting || []).forEach(function (w) { see(w.id); });
   render();
 }
 function send(action, okWords, after) {
-  action.week = S.which;  // the week on screen, which is the one he means
+  action.week = S.week || S.which;  // the Monday of the week on screen: "this week" means another week after Sunday night
   return api('/action', action).then(function (r) {
     if (r.status === 200 && r.body && r.body.ok) {
       UI.saved = true;  /* "Saved" shows for a few seconds after a save, not for ever */
@@ -398,6 +398,12 @@ function send(action, okWords, after) {
 }
 function load() { return api('/state?week=' + UI.week).then(function (r) { if (r.status === 200) setState(r.body); }, function () { setOffline(true); }); }
 function setOffline(v) { if (UI.offline !== v) { UI.offline = v; render(); } }
+/* A board left open over midnight shows yesterday's "today" and "this week" until something changes. Just after
+   midnight it asks for a fresh state. */
+(function atMidnight() {
+  var now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 20);
+  setTimeout(function () { if (!UI.asleep) connect(); atMidnight(); }, Math.min(next - now, 2147000000));
+})();
 /* A browser allows six connections to the board. Each open board tab held one for ever, and he gets a new tab
    each time he presses "Open the week board" (review finding F08). The newest tab keeps the live connection;
    an older one lets go of it and says so, with a button to take it back. */
@@ -472,7 +478,7 @@ function act(a, id, k) {
   else if (a === 'days' || a === 'sources' || a === 'how') { UI.panel = UI.panel === a ? '' : a; UI.more = false; focusId = UI.panel ? 'panel-close' : 'btn-more'; }
   else if (a === 'toggleday') { focusId = 'day-' + k; setDays(function (dd) { dd[k] = !dd[k]; }); return; }
   else if (a === 'startday') { focusId = 'start-' + k; setDays(function (dd, start) { start(k); }); return; }
-  else if (a === 'week') { if (UI.week !== k) { UI.week = k; UI.panel = ''; UI.saved = false; UI.switching = true; connect(); } focusId = 'wk-' + k; }
+  else if (a === 'week') { if (UI.week !== k) { UI.week = k; UI.panel = ''; UI.saved = false; connect(); } focusId = 'wk-' + k; }
   else if (a === 'radar') {
     if (k === 'run') { toast('Run your Radar as you do today, then press Plan my week again.'); return; }
     send({ type: 'radar_ok' }); return;

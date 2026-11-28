@@ -88,15 +88,12 @@
   var STEPS = [[/^drafts/i, 'pick-text.html'], [/^refining/i, 'refining.html'], [/^visual assets/i, 'pick-visual.html'], [/^finished/i, 'ready.html']];
   /* A changed page is written under a new name (ready-2.html, ready-3.html), so a stage leads to the newest
      page of its kind. The stage he is on never becomes a link. */
+  var enc = function (p) { return String(p).split('/').map(encodeURIComponent).join('/'); };
+  var asked = null;  /* one question to the board for all the stages */
   function newest(name, then) {
-    var base = name.replace(/\.html$/, ''), best = '';
-    (function next(n) {
-      var url = '/page/' + dir + '/' + base + (n > 1 ? '-' + n : '') + '.html?t=' + T;
-      fetch(url, { method: 'GET' }).then(function (r) {
-        if (r.ok) best = url;
-        if (r.ok && n < 20) next(n + 1); else if (best) then(best);
-      }, function () { if (best) then(best); });
-    })(1);
+    var stage = name.replace(/\.html$/, '');
+    asked = asked || fetch('/newest?dir=' + encodeURIComponent(dir) + '&t=' + T).then(function (r) { return r.ok ? r.json() : {}; }, function () { return {}; });
+    asked.then(function (found) { if (found && found[stage]) then('/page/' + enc(dir) + '/' + encodeURIComponent(found[stage]) + '?t=' + T); });
   }
   function stepLinks() {
     if (!dir) return;
@@ -122,9 +119,11 @@
   function fileLinks() {
     if (!dir) return;
     [].forEach.call(document.querySelectorAll('a[href^="file:"]'), function (a) {
-      var h = decodeURIComponent(a.getAttribute('href')), at = h.indexOf('/' + dir + '/');
+      var h = a.getAttribute('href');
+      try { h = decodeURIComponent(h); } catch (e) { /* a lone % in a file name: the link is used as it is */ }
+      var at = h.indexOf('/' + dir + '/');
       if (at < 0) return;
-      a.setAttribute('href', '/page/' + h.slice(at + 1) + '?t=' + T);
+      a.setAttribute('href', '/page/' + enc(h.slice(at + 1)) + '?t=' + T);
       a.setAttribute('target', '_blank');
     });
   }

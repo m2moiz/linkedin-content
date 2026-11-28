@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import unquote, parse_qs, quote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board_state as state  # noqa: E402
@@ -184,6 +184,14 @@ class Desk:
         for q in list(self.listeners):
             q.put(1)
 
+    def _save(self, board: dict) -> None:
+        """Write a week. Each day's stored date is the date the board shows: with a week that starts on Sunday
+        the file used to say the Sunday after (review finding F25)."""
+        start = self.settings()["week_start"]
+        for d in board["days"]:
+            d["date"] = state.day_date(board["week"], d["key"], start)
+        store.write_board(self.folder, board)
+
     def sources(self) -> dict:
         """What the Sources panel lists. A linked folder on a network drive that is off can take many seconds to
         answer, so it is looked up in its own thread, never under the lock, and kept for a minute (finding F13)."""
@@ -280,7 +288,7 @@ class Desk:
                 how, why = "failed", why or "It stopped before the draft was ready."
                 if writable and day["status"] == "writing":
                     day["status"], day["note"] = "picked", "not finished"
-                    store.write_board(self.folder, board)
+                    self._save(board)
         e["state"], e["ended_at"], e["why"], e["asking"] = how, now, why, False
         self._trace_end(e)
 
@@ -374,7 +382,7 @@ class Desk:
                           "-", self.version)
                 store.trace(self.folder, "refused", type=str((action or {}).get("type", "?") if isinstance(action, dict) else "?")[:40], why=str(e)[:200])
                 raise e
-            store.write_board(self.folder, new)
+            self._save(new)
             if new_settings is not None:
                 store.write_settings(self.folder, new_settings)
             store.log(self.folder, "action", kind, str(a.get("day") or a.get("to_day") or a.get("idea_id") or "-"), self.version)
@@ -460,7 +468,7 @@ class Desk:
                 if not monday:
                     raise state.Refused("The batch must name its week by its Monday, like 2026-11-09.")
                 new = state.put_ideas(self._writable(monday), batch, now)
-                store.write_board(self.folder, new)
+                self._save(new)
                 store.write_active(self.folder, monday)
                 days = set(batch["days"])
                 ids = {i.get("id") for d in batch["days"].values() for i in d["ideas"]}
@@ -512,7 +520,7 @@ class Desk:
                     new, lines = state.take_journal(board, now)
                     out["journal"] = lines
                     store.log(self.folder, "cli", "take-journal", str(len(lines)), self.version)
-                store.write_board(self.folder, new)
+                self._save(new)
             elif name == "step":  # a job says which step it is at: board_cli.py step <folder> <job> <words>
                 self.job({"id": cmd.get("job"), "step": str(cmd.get("text") or "")})
                 return {"ok": True}
@@ -592,7 +600,7 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
             path = url.path
             q = parse_qs(url.query)
             how = self.allowed(url, by_referer=path.startswith(("/page/", "/assets/")),
-                               page=path == "/" or path == "/stream" or path.startswith(("/page/", "/assets/")))
+                               page=path in ("/", "/stream", "/newest") or path.startswith(("/page/", "/assets/")))
             if not how:
                 return
             try:
@@ -613,6 +621,8 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.send_bytes(200, f.read_bytes(), ASSET_TYPES[f.suffix])
                 if path.startswith("/page/"):
                     return self.page(path[len("/page/"):], how, url)
+                if path == "/newest":  # the newest page of each stage of one post, for the links between them
+                    return self.send_json(store.newest_pages(desk.folder, (q.get("dir") or [""])[0]))
                 if path == "/state":
                     return self.send_json(desk.state((q.get("week") or ["next"])[0]))
                 if path == "/summary":
@@ -654,7 +664,6 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                 pass
 
         def page(self, rel: str, how: str, url) -> None:
-            from urllib.parse import unquote
             rel = unquote(rel)
             f = store.page_file(desk.folder, rel)
             if f is None:

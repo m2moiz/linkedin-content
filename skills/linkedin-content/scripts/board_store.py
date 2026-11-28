@@ -155,6 +155,33 @@ def newest_page(folder: Path, post_dir: str | None) -> str:
     return f"{post_dir}/{best.name}"
 
 
+STAGES = ("pick-text", "refining", "pick-visual", "ready")
+
+
+def newest_pages(folder: Path, rel_dir: str) -> dict:
+    """For one post folder: the newest page of each stage, as {"ready": "ready-3.html", ...}. A changed page is
+    written under a new number, and a number may be missing (review finding F29)."""
+    out: dict = {}
+    if not rel_dir or page_file(folder, rel_dir.rstrip("/") + "/x.html") is None and not (folder / rel_dir).is_dir():
+        return out
+    try:
+        root, d = folder.resolve(), (folder / rel_dir).resolve()
+        if not any(str(d).startswith(str((root / top).resolve()) + os.sep) for top in ("weeks", "posts")):
+            return out
+        names = [p.name for p in d.iterdir() if p.is_file() and p.suffix == ".html"]
+    except (OSError, ValueError):
+        return out
+    for stage in STAGES:
+        best = (-1, "")
+        for name in names:
+            m = re.fullmatch(re.escape(stage) + r"(?:-(\d{1,3}))?\.html", name)
+            if m:
+                best = max(best, (int(m.group(1) or 1), name))
+        if best[1]:
+            out[stage] = best[1]
+    return out
+
+
 # ---------- our own small files ----------
 
 def read_settings(folder: Path) -> object:

@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.2.3'
+const VERSION = '2.2.4'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -622,7 +622,7 @@ async function poll($) {
     const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/events?since=' + encodeURIComponent(lastId) + '&t=' + encodeURIComponent(info.token))
     if (!answer.ok) throw new Error('the board answered ' + answer.status)
     const body = JSON.parse(answer.text)
-    const events = Array.isArray(body) ? body : body && Array.isArray(body.events) ? body.events : []
+    const events = Array.isArray(body) ? body : []
     misses = 0
     told.delete('fetch')
     for (const ev of events) {

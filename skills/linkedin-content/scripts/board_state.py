@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.2.3"
+VERSION = "2.2.4"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -539,7 +539,8 @@ def recover(board: dict, now: str, live: tuple[str, ...] | set[str] = ()) -> dic
     stale = not doing["kind"]
     if not stale and doing["since"] and now:
         try:
-            age = dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(doing["since"])
+            # both are local clock times; as moments in time they differ by what really passed, clock change or not
+            age = dt.datetime.fromisoformat(now).astimezone() - dt.datetime.fromisoformat(doing["since"]).astimezone()
             stale = age > dt.timedelta(minutes=STALE_MINUTES)
         except ValueError:
             stale = True
