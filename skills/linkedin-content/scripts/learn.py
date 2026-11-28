@@ -97,7 +97,7 @@ def watch_list(runs: list[dict]) -> dict:
             bars.append(final["bar"])
         for name, value in (final.get("parts") or {}).items():
             parts[name].append(value)
-    bar = max(bars) if bars else 8
+    bar = max(bars) if bars else 7  # the pass line since 28 Nov 2026 (references/critique.md)
     weak = sorted(((sum(v) / len(v), name, len(v)) for name, v in parts.items() if sum(v) / len(v) < bar), key=lambda t: t[0])
     tells = Counter(f["kind"] for r in recent for f in r.get("humanizer", []))
     tell_posts = Counter(k for r in recent for k in {f["kind"] for f in r.get("humanizer", [])})

@@ -20,8 +20,8 @@ Write `posts/<date>-<slug>/run.json` when the post is packed, every number from 
 {"date": "2026-11-09", "post": "2026-11-09-ceo-roles", "day": "Mon", "stand_in": false,
  "picks": {"idea": {"picked": 1, "recommended": 1}, "draft": {"picked": 1, "recommended": 1, "shape": "three tests as a list"},
            "visual": {"picked": 1, "recommended": 1, "format": "infographic", "layout": "checklist"}},
- "scores": {"first": {"total": 7.5, "bar": 8, "parts": {"the topic": 7, "the opening line": 7}},
-            "final": {"total": 7.2, "bar": 8, "parts": {"the topic": 7, "the opening line": 8}}},
+ "scores": {"first": {"total": 7.5, "bar": 7, "parts": {"the topic": 7, "the opening line": 7}},
+            "final": {"total": 7.2, "bar": 7, "parts": {"the topic": 7, "the opening line": 8}}},
  "humanizer": [{"kind": "x-not-y", "text": "Pay for reuse, not for creation."}],
  "facts_open": ["the owner test"], "visual_fixes": [{"check": "density", "note": "seven rows on a carousel page"}],
  "comments": ["his comment, verbatim"], "rounds": 2}

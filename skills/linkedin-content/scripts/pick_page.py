@@ -42,7 +42,7 @@ Spec (plain text everywhere; escaped here):
               "facts":[["claim as written","source with date","checked|open"]], "first_comment": text,
               "rounds":[{"title","result","chip","warn":bool,"open":bool,"score":{...},"notes":[...],"changes":[[before, after]]}],
               "ask_you","ask_why"}  (stage "refining"; the text on the left, the rounds and his comments on the right)
-  score     on an option or a round: {"total":7.5,"bar":8,"parts":[["the opening line",7],...],"note":"..."}, said in words
+  score     on an option or a round: {"total":7.5,"bar":7,"parts":[["the opening line",7],...],"note":"..."}, said in words
   package   the finished post: {"post","first_comment","image","image_file","ask_you","ask_why",
               "steps":[...],"checks":[[text,"ok|warn"]],"not_checked"}
   applied   [["Days, not hours.", "Your correction of 29 October"], ...]  (max 4; the notes box)

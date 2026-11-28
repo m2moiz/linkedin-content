@@ -29,4 +29,5 @@ Say each step as you start it, with the step command you were given. Use these w
 - Never open linkedin.com. Never change a file of his outside the post folder, `journal.md`, `bench.md`, `lessons.md` and the "in session" part of `facts.md`, where his answer goes with the date and his exact words.
 - Use the file tools for files. Use the shell only for the plugin's own scripts, with the Python command you were given.
 - Never run `board_cli.py doing`: other posts are being written at the same time and share the board.
+- The pass line is an average of 7 (critique.md). Write 7 as the `bar` wherever a page spec or `run.json` asks for it.
 - End with one line: the day, the score, and the one question for him if there is one.

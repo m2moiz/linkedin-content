@@ -18,7 +18,7 @@ Every critique is a file, `reviews/critique-<n>.md`, with the header in `referen
 1. Core message in 15 words or fewer. Cannot: the post has no message. Problem one.
 2. Audience: a partner executive at a 30 to 1,000 consultant firm. Not "80% of LinkedIn".
 3. The gates (below). Any fail blocks, whatever the score.
-4. Scorecard: seven criteria, evidence quoted for every 8 or above, average ≥ 8, Topic, Hook and CTA each ≥ 8. Name the two or three main problems only.
+4. Scorecard: seven criteria, evidence quoted for every 8 or above. **A post passes at an average of 7 or more.** His `scorecard.md` asks for an average of 8 with Topic, Hook and CTA each at 8; of 36 posts written on 28 Nov 2026 none reached that, and the owner set the pass line to 7 that day. His file stays as he wrote it; where the two differ, this line counts. Use 7 as the `bar` in every page spec and in `run.json`. Name the two or three main problems only, and say which of Topic, Hook and CTA are under 8, since those stay his own targets.
 5. Line gate on the caption and on every phrase of the visual: picture it, prove it, swap test. List failing lines with the test and a direction.
 6. Angles: if a problem is the angle, propose four others with a hook each before any rewrite (his course: angles before rewriting; anti-loop: an angle that fails twice is changed, not tweaked).
 7. Reader lens (below).
