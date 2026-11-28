@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.3.1'
+const VERSION = '2.3.2'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -517,6 +517,16 @@ async function beat($, agentId, tool) {
     await statusOf($, agentId)
     if (tokensSeen.get(agentId)) said.tokens = tokensSeen.get(agentId)
   }
+  // A helper (the critic, the fact checker) is its own agent with its own count. It is read here and sent as
+  // "helpers", by kind, so a post's line says what each review cost, not only what the writer used.
+  if (agentId && helpers.has(agentId)) await statusOf($, agentId)
+  const byKind = {}
+  for (const [helper, job] of helpers) {
+    if (job !== id || !tokensSeen.get(helper)) continue
+    const kind = helperKind.get(helper) || 'helper'
+    byKind[kind] = (byKind[kind] || 0) + tokensSeen.get(helper)
+  }
+  if (Object.keys(byKind).length) said.helpers = byKind
   report($, id, said)
 }
 
@@ -562,6 +572,7 @@ async function sweep($) {
 // How many tokens a background agent has used, for the trace. The count is read whenever the agent's state is
 // read and the highest one is kept: at the moment its turn ends the list may no longer hold a count.
 const tokensSeen = new Map() // agentId -> highest count read
+const helperKind = new Map() // a helper's agentId -> what it is: critic, fact-checker
 function countIn(entry) {
   if (!entry) return 0
   const u = entry.usage || {}
@@ -772,7 +783,11 @@ export function register(on) {
     const started = await next(e)
     const parent = e && e.parentAgentId
     const job = parent ? (side.has(parent) ? side.get(parent) : helpers.get(parent)) : undefined
-    if (typeof job === 'number' && started && started.agentId) helpers.set(started.agentId, job)
+    if (typeof job === 'number' && started && started.agentId) {
+      helpers.set(started.agentId, job)
+      // "linkedin-content:linkedin-critic" is kept as "critic": the name a reader of the trace would use
+      helperKind.set(started.agentId, String((e && (e.subagent_type || e.subagentType)) || 'helper').split(':').pop().replace(/^linkedin-/, '').slice(0, 30))
+    }
     return started
   })
 

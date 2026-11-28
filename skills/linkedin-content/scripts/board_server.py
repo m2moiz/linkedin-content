@@ -68,7 +68,7 @@ ACTIVE = ("queued", "running")
 QUIET_MINUTES = 10  # a running job with no report for this long counts as stopped
 JOB_BLANK = {"id": 0, "kind": "", "day": "", "idea_id": "", "text": "", "week": "", "page": "", "state": "queued", "step": "",
              "queued_at": "", "started_at": "", "beat_at": "", "ended_at": "", "why": "", "taken": False,
-             "steps": [], "tools": {}, "tokens": 0, "asking": False}
+             "steps": [], "tools": {}, "tokens": 0, "helpers": {}, "asking": False}
 
 
 def _seconds(start: str, end: str) -> float | None:
@@ -87,6 +87,9 @@ class Desk:
         # Every ask for Claude is a job: queued, running, done, failed or cancelled. Kept on disk, so a server
         # that starts again still knows what was asked. The newest 300 are kept.
         self.events: list[dict] = [dict(JOB_BLANK, **j) for j in store.read_jobs(folder)]
+        for e in self.events:  # a job saved before 2.3.2 has no count for its helpers; each job gets its own
+            if e["helpers"] is JOB_BLANK["helpers"]:
+                e["helpers"] = {}
         for e in self.events:  # an ask nobody had started when the server stopped is offered again
             if e["state"] == "queued":
                 e["taken"] = False
@@ -247,7 +250,7 @@ class Desk:
                     e["state"], e["ended_at"], e["why"] = "cancelled", now, "asked again"
         eid = max((e["id"] for e in self.events), default=0) + 1
         self.events.append(dict(JOB_BLANK, id=eid, kind=kind, day=day, idea_id=idea_id, text=text, week=monday, page=page, queued_at=now,
-                                steps=[], tools={}))
+                                steps=[], tools={}, helpers={}))
         self._save_jobs()
         store.trace(self.folder, "job", id=eid, job=kind, day=day, idea=idea_id, week=monday, state="queued")
         store.log(self.folder, "event", kind, day or "-", self.version)
@@ -266,11 +269,19 @@ class Desk:
     def _trace_end(self, e: dict) -> None:
         """The whole of one job in one line: how long it waited and ran, each step with its seconds, its tool calls."""
         marks = e["steps"] + [{"name": "", "at": e["ended_at"]}]
+        # tokens per stage: the count at the end of each stage less the count at the end of the one before
+        seen, per_stage = 0, []
+        for st in e["steps"]:
+            at_end = st.get("tokens")
+            per_stage.append([st["name"], max(0, at_end - seen) if isinstance(at_end, int) else None])
+            seen = at_end if isinstance(at_end, int) else seen
+        helpers = dict(e.get("helpers") or {})
         store.trace(self.folder, "job_end", id=e["id"], job=e["kind"], day=e["day"], idea=e["idea_id"], week=e["week"], state=e["state"],
                     why=e["why"], wait_s=_seconds(e["queued_at"], e["started_at"] or e["ended_at"]),
                     run_s=_seconds(e["started_at"], e["ended_at"]) if e["started_at"] else None,
                     steps=[[a["name"], _seconds(a["at"], b["at"])] for a, b in zip(marks, marks[1:])],
-                    tools=e["tools"], tool_calls=sum(e["tools"].values()), tokens=e["tokens"])
+                    tools=e["tools"], tool_calls=sum(e["tools"].values()), tokens=e["tokens"], helper_tokens=helpers,
+                    tokens_all=e["tokens"] + sum(helpers.values()), stage_tokens=per_stage)
 
     def _end(self, e: dict, how: str, why: str, now: str) -> None:
         """A runner says a job ended. The board decides whether its work arrived."""
@@ -294,7 +305,7 @@ class Desk:
 
     def job(self, body: object) -> dict:
         """A runner's report on one job: {"id", "state": running|done|failed, "step", "why"}. Any report is a sign of life."""
-        if not isinstance(body, dict) or not isinstance(body.get("id"), int) or isinstance(body.get("id"), bool) or set(body) - {"id", "state", "step", "why", "tools", "tokens", "asking"}:
+        if not isinstance(body, dict) or not isinstance(body.get("id"), int) or isinstance(body.get("id"), bool) or set(body) - {"id", "state", "step", "why", "tools", "tokens", "helpers", "asking"}:
             raise state.Refused("A job report is {\"id\": <number>, \"state\", \"step\", \"why\"}.")
         want = body.get("state")
         if want not in (None, "running", "done", "failed"):
@@ -320,6 +331,12 @@ class Desk:
                 store.trace(self.folder, "ask" if e["asking"] else "ask_over", id=e["id"], job=e["kind"], day=e["day"])
             if isinstance(body.get("tokens"), int) and not isinstance(body["tokens"], bool) and body["tokens"] >= 0:
                 e["tokens"] = body["tokens"]
+            if isinstance(body.get("helpers"), dict):  # tokens of the critic and the fact checker, by kind
+                for kind, n in list(body["helpers"].items())[:8]:
+                    if isinstance(kind, str) and isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+                        e["helpers"][kind[:30]] = max(n, e["helpers"].get(kind[:30], 0))
+            if e["steps"]:  # what the writer and its helpers had used by the last sign of life in this stage
+                e["steps"][-1]["tokens"] = e["tokens"] + sum(e["helpers"].values())
             if want == "running" and e["state"] == "queued":
                 e["state"], e["started_at"] = "running", now
                 store.trace(self.folder, "job", id=e["id"], job=e["kind"], day=e["day"], state="running", wait_s=_seconds(e["queued_at"], now))
