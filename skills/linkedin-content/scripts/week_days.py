@@ -19,6 +19,7 @@ Monday to Thursday with nothing planned for this week: ask, rest of this week fi
 
 from __future__ import annotations
 
+import his_text
 import argparse
 import datetime as dt
 import json
@@ -87,7 +88,7 @@ def short(text: str, n: int = 90) -> str:
 def week_rows(path: Path) -> list[dict]:
     """The day rows of a week file: day, label, idea, status."""
     rows, head = [], None
-    for ln in path.read_text(encoding="utf-8").splitlines():
+    for ln in his_text.read(path).splitlines():
         if not ln.startswith("|"):
             if head and rows:
                 break

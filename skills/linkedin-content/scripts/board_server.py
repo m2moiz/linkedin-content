@@ -11,6 +11,7 @@ it checks the door, asks board_state, and lets board_store read and write his Li
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import queue
@@ -38,6 +39,19 @@ BODY_MAX = 1_000_000
 KEEP_ALIVE_S = 20
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+# A post page is written by the model from what it read on the web. Its own buttons need inline script, so that
+# stays; but it can load and reach nothing outside the board, and it holds only the page token (see page_token).
+PAGE_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
+            "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; "
+            "frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+# Keeps a window that a page opened from reading the board's address or content.
+ALONE = {"Cross-Origin-Opener-Policy": "same-origin"}
+
+
+def page_token(token: str) -> str:
+    """The token a post page gets. It opens pages, their files, the live state and "point and comment" (/say).
+    It cannot run a board action or a command, and the board's own token cannot be worked out from it."""
+    return hashlib.sha256(("page:" + token).encode("utf-8")).hexdigest()[:32]
 
 
 def plugin_version() -> str:
@@ -73,8 +87,16 @@ class Desk:
         # Every ask for Claude is a job: queued, running, done, failed or cancelled. Kept on disk, so a server
         # that starts again still knows what was asked. The newest 300 are kept.
         self.events: list[dict] = [dict(JOB_BLANK, **j) for j in store.read_jobs(folder)]
+        for e in self.events:  # an ask nobody had started when the server stopped is offered again
+            if e["state"] == "queued":
+                e["taken"] = False
         self.listeners: list[queue.Queue] = []
         self.version = plugin_version()
+        self.latest = ""  # a newer published version, when the bridge has seen one
+        self._sources: dict = {}
+        self._sources_at = 0.0
+        self._sources_busy = False
+        self.last_use = time.monotonic()
 
     # ----- time, settings, weeks -----
     def today(self) -> str:
@@ -143,9 +165,9 @@ class Desk:
             radar["warn"] = bool(radar["age_days"] is not None and radar["age_days"] > 10
                                  and not (settings["radar_ok_until"] and today <= settings["radar_ok_until"]))
             v.update({"which": which if which in ("this", "next") else monday, "radar": radar,
-                      "sources": store.sources(self.folder), "problems": problems, "read_only": not writable,
+                      "sources": self.sources(), "problems": problems, "read_only": not writable,
                       "waiting": [self._public(w) for w in self.waiting if w["week"] == monday],
-                      "failed": [self._public(e) for e in self._failed(monday)], "now": self.now(), "version": self.version,
+                      "failed": [self._public(e) for e in self._failed(monday)], "now": self.now(), "version": self.version, "latest": self.latest,
                       "this_monday": state.monday_for(today, settings["week_start"], "this"),
                       "next_monday": state.monday_for(today, settings["week_start"], "next")})
             return v
@@ -161,6 +183,25 @@ class Desk:
     def tell(self) -> None:
         for q in list(self.listeners):
             q.put(1)
+
+    def sources(self) -> dict:
+        """What the Sources panel lists. A linked folder on a network drive that is off can take many seconds to
+        answer, so it is looked up in its own thread, never under the lock, and kept for a minute (finding F13)."""
+        if self._sources and time.monotonic() - self._sources_at < 60:
+            return self._sources
+        if not self._sources_busy:
+            self._sources_busy = True
+
+            def look() -> None:
+                try:
+                    self._sources, self._sources_at = store.sources(self.folder), time.monotonic()
+                finally:
+                    self._sources_busy = False
+                self.tell()
+            t = threading.Thread(target=look, daemon=True)
+            t.start()
+            t.join(1.5 if not self._sources else 0.05)  # the first look may take a moment; later ones never hold a request
+        return self._sources or {"inbox": [], "bench": 0, "guidance": [], "linked": [], "looking": True}
 
     def _writable(self, monday: str) -> dict:
         board, problems, writable = self.load(monday)
@@ -225,7 +266,12 @@ class Desk:
 
     def _end(self, e: dict, how: str, why: str, now: str) -> None:
         """A runner says a job ended. The board decides whether its work arrived."""
-        if how == "done" and e["kind"] in ("plan_week", "more_ideas", "change_idea"):
+        if how == "done" and e["kind"] == "plan_week":
+            # A plan that ended with some days written is kept as it is; the days without ideas say so themselves.
+            board, _, _ = self.load(e["week"])
+            if not any(d["ideas"] for d in board["days"]):
+                how, why = "failed", why or "It ended without an answer on the board."
+        elif how == "done" and e["kind"] in ("more_ideas", "change_idea"):
             how, why = "failed", why or "It ended without an answer on the board."  # an answer would have ended the job already
         if e["kind"] == "write_drafts" and e["day"]:
             board, _, writable = self.load(e["week"])
@@ -372,10 +418,12 @@ class Desk:
             self.tell()
             return {"ok": True, "event_id": eid}
 
-    def events_since(self, since: int) -> list[dict]:
+    def events_since(self, since: int, again: bool = False) -> list[dict]:
+        """The asks after an id. Each is handed out once: a second Claude window on the same folder, or a session
+        that lost its place, gets only what nobody has taken (review finding F14). again=True lists everything."""
         with self.lock:
-            out = [e for e in self.events if e["id"] > since]
-            fresh = [w for w in self.waiting if not w["taken"] and any(e["id"] == w["id"] for e in out)]
+            out = [e for e in self.events if e["id"] > since and (again or (e["state"] == "queued" and not e["taken"]))]
+            fresh = [] if again else [w for w in self.waiting if not w["taken"] and any(e["id"] == w["id"] for e in out)]  # a listing takes nothing
             for w in fresh:
                 w["taken"] = True
             if fresh:
@@ -415,7 +463,20 @@ class Desk:
                 store.write_active(self.folder, monday)
                 days = set(batch["days"])
                 ids = {i.get("id") for d in batch["days"].values() for i in d["ideas"]}
-                self._done(monday, lambda w: w["kind"] == "plan_week" or (w["kind"] == "more_ideas" and w["day"] in days)
+                # The week is planned one day at a time, so he reads the first day while the next is written.
+                # The plan is answered when every day still to come has its ideas.
+                shown = self.state(monday)["days"]  # the days he posts, as the page shows them
+                ahead = [d for d in shown if d["date"] >= self.today()] or shown
+                filled = sum(1 for d in ahead if d["ideas"])
+                planned = filled == len(ahead)
+                if not planned:
+                    for w in self.waiting:
+                        if w["week"] == monday and w["kind"] == "plan_week" and w["state"] in ("queued", "running"):
+                            w["step"] = f"{filled} of {len(ahead)} days"
+                            w["steps"].append({"name": w["step"], "at": now})
+                            w["beat_at"] = now
+                    self._save_jobs()
+                self._done(monday, lambda w: (w["kind"] == "plan_week" and planned) or (w["kind"] == "more_ideas" and w["day"] in days)
                            or (w["kind"] == "change_idea" and w["idea_id"] in ids))
                 store.log(self.folder, "cli", "put-ideas", " ".join(sorted(days)), self.version)
                 out: dict = {"ok": True, "week": monday, "days": sorted(days, key=state.KEYS.index)}
@@ -465,6 +526,7 @@ class Desk:
 # ---------- the door ----------
 
 def make_handler(desk: Desk, token: str, port_box: list[int], stop):
+    ptoken = page_token(token)
     class H(BaseHTTPRequestHandler):
         server_version = "LinkedInBoard"
 
@@ -477,8 +539,9 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
         def refuse(self, why: str) -> None:
             self.send_text(403, why + " Press \"Open the week board\" in Claude to get a fresh link.")
 
-        def allowed(self, url, by_referer: bool = False) -> str:
-            """'' when refused (and answered), 'token' or 'referer' when let in."""
+        def allowed(self, url, by_referer: bool = False, page: bool = False) -> str:
+            """'' when refused (and answered); 'token', 'page' (the weaker token of a post page, only where
+            page=True) or 'referer' when let in."""
             good = self.good_hosts()
             origin = self.headers.get("Origin")
             if self.headers.get("Host", "") not in good:
@@ -490,12 +553,19 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
             given = (parse_qs(url.query).get("t") or [self.headers.get("X-Board-Token", "")])[0]
             if given and secrets.compare_digest(given.encode(), token.encode()):
                 return "token"
+            if page and given and secrets.compare_digest(given.encode(), ptoken.encode()):
+                return "page"
             if by_referer:
                 ref = urlparse(self.headers.get("Referer", ""))
-                if ref.netloc in good and secrets.compare_digest((parse_qs(ref.query).get("t") or [""])[0].encode(), token.encode()):
+                had = (parse_qs(ref.query).get("t") or [""])[0].encode()
+                if ref.netloc in good and (secrets.compare_digest(had, token.encode()) or secrets.compare_digest(had, ptoken.encode())):
                     return "referer"
             self.refuse("This link to the board has expired.")
             return ""
+
+        def came_by_link(self) -> bool:
+            """He followed a link or typed the address: the browser itself says so, and a script cannot fake it."""
+            return self.headers.get("Sec-Fetch-Mode") == "navigate" and self.headers.get("Sec-Fetch-Dest") == "document"
 
         def send_bytes(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
             self.send_response(code)
@@ -516,17 +586,23 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
             self.send_bytes(code, text.encode("utf-8"), "text/plain; charset=utf-8")
 
         def do_GET(self) -> None:
+            desk.last_use = time.monotonic()
             url = urlparse(self.path)
             path = url.path
             q = parse_qs(url.query)
-            how = self.allowed(url, by_referer=path.startswith(("/page/", "/assets/")))
+            how = self.allowed(url, by_referer=path.startswith(("/page/", "/assets/")),
+                               page=path == "/" or path == "/stream" or path.startswith(("/page/", "/assets/")))
             if not how:
                 return
             try:
                 if path == "/":
+                    # A post page's link back to the board carries only the page token. The board is given to a
+                    # person following that link, never to a script of the page that asks for it.
+                    if how == "page" and not self.came_by_link():
+                        return self.refuse("The board opens only as a page of its own.")
                     with open(ASSETS / "index.html", encoding="utf-8") as f:
-                        html = f.read().replace("{{T}}", quote(token)).replace("{{VERSION}}", desk.version)
-                    return self.send_bytes(200, html.encode("utf-8"), ASSET_TYPES[".html"], {"Content-Security-Policy": CSP})
+                        html = f.read().replace("{{T}}", quote(token)).replace("{{PT}}", ptoken).replace("{{VERSION}}", desk.version)
+                    return self.send_bytes(200, html.encode("utf-8"), ASSET_TYPES[".html"], {"Content-Security-Policy": CSP, **ALONE})
                 if path == "/ping":
                     return self.send_json({"pong": True, "folder": str(desk.folder), "version": desk.version})
                 if path.startswith("/assets/"):
@@ -551,7 +627,7 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                         since = int((q.get("since") or ["0"])[0])
                     except ValueError:
                         return self.send_json({"ok": False, "why": "since must be a number."}, 400)
-                    return self.send_json(desk.events_since(since))
+                    return self.send_json(desk.events_since(since, again=(q.get("again") or [""])[0] == "1"))
                 if path == "/stream":
                     return self.stream((q.get("week") or ["next"])[0])
             except state.Refused as e:
@@ -585,20 +661,23 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
             ctype = store.PAGE_TYPES[f.suffix.lower()]
             if f.suffix.lower() != ".html":
                 return self.send_bytes(200, f.read_bytes(), ctype)
-            if how == "referer":  # a link from one of his pages: give it the token so its own files load
+            if how != "page":
+                # A link from one of his pages, or a link that carries the board's own token: the page is opened
+                # with the page token instead, so the board's token is never in a page's address.
                 self.send_response(302)
-                self.send_header("Location", f"{url.path}?t={quote(token)}")
+                self.send_header("Location", f"{url.path}?t={ptoken}")
                 self.send_header("Content-Length", "0")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.end_headers()
                 return
             try:
                 html = f.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 return self.send_text(404, f"Could not read {rel}.")
-            tag = f'<script src="/assets/bridge-old-pages.js?t={quote(token)}" data-page="{rel.replace(chr(34), "")}"></script>'
+            tag = f'<script src="/assets/bridge-old-pages.js?t={ptoken}" data-page="{rel.replace(chr(34), "")}"></script>'
             at = html.lower().rfind("</body>")
             html = html[:at] + tag + html[at:] if at >= 0 else html + tag
-            self.send_bytes(200, html.encode("utf-8"), ctype)
+            self.send_bytes(200, html.encode("utf-8"), ctype, {"Content-Security-Policy": PAGE_CSP})
 
         def stream(self, which: str) -> None:
             desk.state(which)  # a bad week is refused before the stream opens
@@ -627,14 +706,22 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     desk.listeners.remove(q)
 
         def do_POST(self) -> None:
+            desk.last_use = time.monotonic()
             url = urlparse(self.path)
-            if not self.allowed(url):
-                return
+            # What was sent is read before anything is answered. A refusal sent while the request is still
+            # unread makes Windows drop the connection, and the page then sees no answer at all instead of the
+            # reason (seen on Windows 11, 28 Nov 2026).
             try:
                 n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            raw = self.rfile.read(n) if 0 <= n <= BODY_MAX else b""
+            if not self.allowed(url, page=url.path == "/say"):  # a post page may point and comment, nothing else
+                return
+            try:
                 if not 0 <= n <= BODY_MAX:
                     raise ValueError
-                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                body = json.loads(raw.decode("utf-8") or "{}")
             except (ValueError, UnicodeDecodeError):
                 return self.send_json({"ok": False, "why": "The board could not read that request. Reload the page."}, 400)
             try:
@@ -644,6 +731,13 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.send_json(desk.say(body))
                 if url.path == "/job":
                     return self.send_json(desk.job(body))
+                if url.path == "/latest":  # the bridge has seen a newer published version
+                    v = str(body.get("version") or "") if isinstance(body, dict) else ""
+                    if not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", v):
+                        raise state.Refused("A version is three numbers, like 2.1.6.")
+                    desk.latest = v
+                    desk.tell()
+                    return self.send_json({"ok": True})
                 if url.path == "/log":  # a failure seen by the page or by the bridge, kept with the rest
                     if not isinstance(body, dict) or body.get("from") not in ("page", "bridge"):
                         raise state.Refused("A log line says where it is from: page or bridge.")
@@ -681,6 +775,18 @@ class Server:
         self.httpd.daemon_threads = True
         self.port = box[0] = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        # Nobody has asked anything for half a day and no page is open: the server stops (review finding F07).
+        # The next session starts a new one, with a new token, so an old link in the browser's history dies.
+        limit = float(os.environ.get("LINKEDIN_BOARD_IDLE_SECONDS") or 12 * 3600)
+
+        def watch() -> None:
+            while True:
+                time.sleep(min(60.0, max(limit / 4, 0.05)))
+                if not self.desk.listeners and time.monotonic() - self.desk.last_use > limit:
+                    store.log(self.folder, "stop", "idle", "", self.desk.version)
+                    self.close_soon()
+                    return
+        threading.Thread(target=watch, daemon=True).start()
 
     def start(self) -> "Server":
         self.thread.start()
@@ -743,6 +849,45 @@ def start(folder: Path) -> None:
     if not store.is_linkedin_folder(folder):
         raise SystemExit(f"Not a LinkedIn folder (no LINKEDIN.md): {folder}")
     info = live(folder)
+    lock = folder / ".linkedin-content" / "start.lock"
+    held = False
+    if info is None:
+        # Two sessions opening at the same moment must not both start a server (review finding F06). The one
+        # that finds the lock waits for the other's server. A lock left by a start that died is taken over.
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(120):
+            try:
+                os.close(os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                held = True
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - lock.stat().st_mtime > 20:
+                        lock.unlink()
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.1)
+                info = live(folder)
+                if info is not None:
+                    break
+            except OSError:
+                break
+        info = info or live(folder)
+    try:
+        info = _start_one(folder, info)
+    finally:
+        if held:
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+    # "python" is the program that runs the board. Every command the model is given uses it, by its full path,
+    # so it does not matter which of python3, python and py this computer has (issue log I19, I22).
+    print(json.dumps({"port": info["port"], "token": info["token"], "pid": info.get("pid"), "python": info.get("python") or sys.executable}))
+
+
+def _start_one(folder: Path, info: dict | None) -> dict:
     if info is None:
         store.clear_server(folder)
         flags: dict = {}
@@ -759,9 +904,7 @@ def start(folder: Path) -> None:
                 break
         else:
             raise SystemExit("The board server did not start.")
-    # "python" is the program that runs the board. Every command the model is given uses it, by its full path,
-    # so it does not matter which of python3, python and py this computer has (issue log I19, I22).
-    print(json.dumps({"port": info["port"], "token": info["token"], "pid": info.get("pid"), "python": info.get("python") or sys.executable}))
+    return info
 
 
 def stop(folder: Path) -> None:

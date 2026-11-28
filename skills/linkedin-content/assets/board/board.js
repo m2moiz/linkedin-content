@@ -6,17 +6,18 @@ var $ = function (s, r) { return (r || document).querySelector(s); };
 var $$ = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
 var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var T = ($('meta[name="board-token"]') || {}).content || '';
+var PT = ($('meta[name="page-token"]') || {}).content || T;  // what a post page is opened with: it can point and comment, no more
 var NAMES = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
 var ORDER = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 var READY = ['draft_ready', 'text_approved', 'visual_ready', 'ready', 'posted'];
-var GO = 'Saved. Type go in Claude to start.';
+var GO = 'Saved. Go to the chat in Claude and type go to start it.';
 var WAIT_MS = 4000;
 var OVERDUE_MS = 10 * 60 * 1000;  // after this long without an answer he may ask again
 
 var S = null;                 // the last state from the server
-var UI = { week: 'next', panel: '', open: {}, moving: {}, adding: {}, answering: {}, saved: false, offline: false, seen: {}, told: {}, switching: false, skew: 0, said: {}, news: 0 };
+var UI = { week: 'next', panel: '', more: false, day: '', dayAuto: false, open: {}, moving: {}, adding: {}, answering: {}, saved: false, offline: false, seen: {}, told: {}, switching: false, skew: 0, said: {}, news: 0 };
 var es = null, retry = 0, lastAct = {}, focusId = '';
 
 /* ---------- small helpers ---------- */
@@ -36,7 +37,7 @@ function busy() { return !!(S && S.doing && S.doing.kind); }
 function late(w) { return !busy() && !w.taken && UI.seen[w.id] && Date.now() - UI.seen[w.id] >= WAIT_MS; }
 function overdue(w) { return UI.seen[w.id] && Date.now() - UI.seen[w.id] >= OVERDUE_MS; }
 function turnWords(mine) { return busy() && !mine ? 'Waiting its turn. ' + doingWords(S.doing) + ' comes first.' : ''; }
-function pageUrl(p) { return '/page/' + String(p).split('/').map(encodeURIComponent).join('/') + '?t=' + T; }
+function pageUrl(p) { return '/page/' + String(p).split('/').map(encodeURIComponent).join('/') + '?t=' + PT; }
 function toast(t) { var el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('on'); }, Math.max(2800, Math.min(7000, t.length * 60))); }
 
 /* ---------- jobs: what was asked of Claude and how far each ask is ---------- */
@@ -121,7 +122,7 @@ function status() {
   if (run.length === 1) return { busy: true, text: 'Claude is working on ' + jobName(run[0]).replace(/^[A-Z]/, function (c) { return run[0].kind === 'write_drafts' ? c : c.toLowerCase(); }) };
   if (w.some(late)) return { busy: false, go: true, text: GO };
   if (w.length) return { busy: true, text: 'Claude is starting…' };
-  return { busy: false, text: 'Claude is waiting for you' };
+  return { busy: false, text: 'Ready when you are' };
 }
 
 /* ---------- drawing ---------- */
@@ -145,11 +146,13 @@ function cardHtml(d, i) {
   if (open) {
     h += '<div class="more"><span class="why">' + esc(i.why) + '</span>' + (i.why_now ? '<b>Why now</b>' + esc(i.why_now) : '') + (i.you_add ? '<b>What you add</b>' + esc(i.you_add) : '');
     var chw = waiting('change_idea', null, i.id);
-    if (chw && !overdue(chw)) h += '<div class="loading chg">' + (turnWords(/chang/.test(S.doing.kind)) || 'Claude is changing this idea…') + '<div class="prog"><b></b></div></div>';
+    if (chw && !overdue(chw)) h += '<div class="loading chg">' + (turnWords(/chang/.test(S.doing.kind)) || 'Claude is changing this idea…') + '<div class="prog" role="progressbar" aria-label="Working"><b></b></div></div>';
     else h += '<div class="chg"><textarea id="chg-' + id + '" aria-label="Tell Claude how to change this idea" placeholder="Change this idea: tell Claude how" maxlength="2000"' + dis + '></textarea><button class="b b-std" data-a="change" data-id="' + id + '"' + dis + '>Change this idea</button></div>';
     h += '</div>';
   }
-  if (work && picked) h += '<div class="jobline" id="jobline-' + d.key + '">' + (job ? jobLine(job) : 'Writing…') + '</div><div class="prog"><b></b></div>';
+  if (work && picked) h += '<div class="jobline" id="jobline-' + d.key + '">' + (job ? jobLine(job) : 'Writing…') + '</div><div class="prog" role="progressbar" aria-label="Working"><b></b></div>';
+  // The three drafts are on a page a minute or two in, long before the checks and the visual are done.
+  if (work && picked && d.page) h += '<p class="early"><a class="b b-std" id="early-' + d.key + '" href="' + esc(pageUrl(d.page)) + '">Read the drafts so far</a><span>Still being checked. The finished post follows.</span></p>';
   var lost = picked && !work ? failedOf('write_drafts', d.key) : null;
   if (lost) h += '<div class="failed" id="failed-' + d.key + '" role="alert"><b>This post did not finish.</b> ' + esc(lost.why || '') + ' <button class="b b-std" data-a="retryjob" data-id="' + lost.id + '">Try again</button></div>';
   if (UI.moving[i.id]) {
@@ -166,14 +169,16 @@ function cardHtml(d, i) {
 }
 function laneHtml(d) {
   var st = stateOf(d), w = NAMES[d.key], work = d.status === 'writing' || !!jobOf(d), loading = waiting('more_ideas', d.key), lostIdeas = failedOf('more_ideas', d.key);
-  var h = '<section class="lane' + (d.today ? ' today' : '') + '" id="lane-' + d.key + '" data-k="' + d.key + '" aria-label="' + w + ' ' + dayNum(d) + (d.today ? ', today' : '') + '"><div class="lane-head"><span class="d">' + dayNum(d) + '</span><span class="w">' + w + (d.today ? ' <span class="now">Today</span>' : '') + '</span><span class="st ' + st[0] + '">' + st[1] + '</span></div>' + (d.theme ? '<p class="theme">' + esc(d.theme) + '</p>' : '');
+  var h = '<section class="lane' + (d.today ? ' today' : '') + '" id="lane-' + d.key + '" data-k="' + d.key + '" aria-label="' + w + ' ' + dayNum(d) + (d.today ? ', today' : '') + '"><div class="lane-head"><span class="d">' + dayNum(d) + '</span><h2 class="w">' + w + (d.today ? ' <span class="now">Today</span>' : '') + '</h2><span class="st ' + st[0] + '">' + st[1] + '</span></div>' + (d.theme ? '<p class="theme">' + esc(d.theme) + '</p>' : '');
   if (UI.adding[d.key]) h += '<div class="addbox"><textarea id="add-' + d.key + '" placeholder="For example: feature my webinar" data-add="' + d.key + '" aria-label="Your idea for ' + w + '" maxlength="2000"></textarea><div class="acts"><button class="b b-primary" data-a="saveadd" data-k="' + d.key + '">Add it to ' + w + '</button><button class="b b-quiet" data-a="add" data-k="' + d.key + '">Cancel</button></div></div>';
   else h += '<button class="b b-quiet own" id="own-' + d.key + '" data-a="add" data-k="' + d.key + '"' + (work ? ' disabled' : '') + '>+ My own idea</button>';
   h += '<div class="stack" id="stack-' + d.key + '" data-k="' + d.key + '">' + d.ideas.filter(function (i) { return i.state === 'picked'; }).concat(d.ideas.filter(function (i) { return i.state !== 'picked'; })).map(function (i) { return cardHtml(d, i); }).join('') + '</div>';
-  if (!d.ideas.length && !loading) h += '<p class="none">No ideas yet. Add your own, or ask for three.</p>';
+  var planning = !d.ideas.length && !loading ? waiting('plan_week') : null;
+  if (planning && !overdue(planning)) h += '<div class="coming" id="coming-' + d.key + '"><span>Claude is writing ' + w + '\'s ideas…</span><div class="prog" role="progressbar" aria-label="Working"><b></b></div></div>';
+  else if (!d.ideas.length && !loading) h += '<p class="none">No ideas yet. Add your own, or ask for three.</p>';
   if (loading && overdue(loading)) { h += '<p class="none">No answer yet for three other ideas. You can ask again.</p>'; loading = null; }
   if (!loading && lostIdeas) h += '<div class="failed" role="alert"><b>No new ideas arrived.</b> ' + esc(lostIdeas.why || '') + '</div>';
-  if (loading) h += '<div class="loading" id="loading-' + d.key + '">' + (late(loading) ? GO : loading.state === 'running' ? 'Claude is writing three other ideas… ' + clock(loading.started_at) : loading.taken && aheadCount() ? jobLine(loading) : 'Claude is writing three other ideas…') + '<div class="prog"><b></b></div></div>';
+  if (loading) h += '<div class="loading" id="loading-' + d.key + '">' + (late(loading) ? GO : loading.state === 'running' ? 'Claude is writing three other ideas… ' + clock(loading.started_at) : loading.taken && aheadCount() ? jobLine(loading) : 'Claude is writing three other ideas…') + '<div class="prog" role="progressbar" aria-label="Working"><b></b></div></div>';
   else h += '<button class="b b-quiet more3" id="more-' + d.key + '" data-a="more" data-k="' + d.key + '"' + (work ? ' disabled' : '') + '>↻ Three other ideas</button>';
   return h + '</section>';
 }
@@ -188,7 +193,7 @@ function openQuestions() {
     .map(function (d) { return { day: d, idea: pickOf(d) }; });
 }
 function panelHtml() {
-  var cfg = S.settings, done = function (a) { return '<div class="end"><button class="b b-primary" data-a="' + a + '">Done</button></div>'; };
+  var cfg = S.settings, done = function (a) { return '<div class="end"><button class="b b-primary" id="panel-close" data-a="' + a + '">Done</button></div>'; };
   if (UI.panel === 'ask') {
     // What only he can answer is asked before the writing starts, not found out by a critic afterwards.
     var qs = openQuestions();
@@ -238,42 +243,56 @@ function mixLine(n) {
   var c = S.mix || { top: 0, middle: 0, bottom: 0 };
   if (n < 2) return '';
   var miss = ['top', 'middle', 'bottom'].filter(function (k) { return !c[k]; });
-  return '<p class="mix">Mix of your picks: ' + c.top + ' top, ' + c.middle + ' middle, ' + c.bottom + ' bottom of funnel.' + (n >= 3 && miss.length ? ' <b>No ' + miss[0] + '-of-funnel post yet.</b>' : '') + '</p>';
+  var MEANS = { top: 'to attract', middle: 'to inform', bottom: 'to sell' };
+  return '<p class="mix">Your picks: ' + c.top + ' to attract, ' + c.middle + ' to inform, ' + c.bottom + ' to sell.' + (n >= 3 && miss.length ? ' <b>No post ' + MEANS[miss[0]] + ' yet.</b>' : '') + '</p>';
 }
 function headHtml(ds, full) {
   var first = ds[0], last = ds[ds.length - 1], thisWeek = S.which === 'this', asked = UI.week === 'this';
   var title = thisWeek ? 'Rest of this week' : first ? 'Week of ' + dayNum(first) + ' ' + month(first.date) : 'Next week';
   var range = first ? NAMES[first.key] + ' ' + dayNum(first) + (month(first.date) !== month(last.date) ? ' ' + month(first.date) : '') + ' to ' + NAMES[last.key] + ' ' + dayNum(last) + ' ' + month(last.date) + ' · ' : '';
-  var h = '<header class="bar">';
-  if (UI.offline) h += '<div class="note amber" id="offline" role="alert"><b>The board is not connected.</b> Your picks are saved. Press "Open the week board" above the prompt.</div>';
-  h += '<div class="bar-1"><div><h1>' + title + '</h1><p class="when">' + range + 'today is ' + longDate(S.today) + '</p></div><span class="sp"></span><div class="tools"><div class="seg2"><button class="b b-std" id="wk-this" aria-pressed="' + asked + '" data-a="week" data-k="this">This week</button><button class="b b-std" id="wk-next" aria-pressed="' + !asked + '" data-a="week" data-k="next">Next week</button></div><button class="b b-std" id="btn-how" data-a="how" aria-expanded="' + (UI.panel === 'how') + '">How it works</button><button class="b b-std" id="btn-sources" data-a="sources" aria-expanded="' + (UI.panel === 'sources') + '">Sources</button><button class="b b-std" id="btn-days" data-a="days" aria-expanded="' + (UI.panel === 'days') + '">Days</button><span class="ver">LinkedIn content ' + esc(S.version) + '</span></div></div>';
+  var st = status(), n = ds.filter(pickOf).length;
+  var h = '<header class="bar"><div class="bar-1"><h1 title="' + esc(range + 'today is ' + longDate(S.today)) + '">' + title + '</h1>' +
+    '<div class="seg2"><button class="b b-std" id="wk-this" aria-pressed="' + asked + '" data-a="week" data-k="this">This week</button><button class="b b-std" id="wk-next" aria-pressed="' + !asked + '" data-a="week" data-k="next">Next week</button></div>';
+  if (full) h += '<p class="doing' + (st.busy ? ' busy' : '') + (st.go ? ' go' : '') + '" id="doing" role="status" aria-live="polite"><i></i>' + esc(st.text) + '</p>';
+  h += '<span class="sp"></span>';
   if (full) {
-    var st = status(), n = ds.filter(pickOf).length;
     var ready = ds.filter(function (d) { return READY.indexOf(d.status) >= 0 && pickOf(d); }).length;
-    var todo = ds.filter(function (d) { return d.status === 'picked' && pickOf(d); }).length;
     var writing = ds.some(function (d) { return d.status === 'writing'; }) || (S.doing && /writ|draft/.test(S.doing.kind));
     var firstReady = ds.filter(function (d) { return READY.indexOf(d.status) >= 0 && d.status !== 'posted' && pickOf(d) && d.page; })[0];
-    todo = ds.filter(function (d) { return d.status === 'picked' && pickOf(d) && !jobOf(d); }).length;
+    var todo = ds.filter(function (d) { return d.status === 'picked' && pickOf(d) && !jobOf(d); }).length;
     var main = todo > 0 ? '<button class="b b-lg b-primary" id="main" data-a="prepare">Write my drafts (' + todo + ')</button>' :
       writing || waiting('write_drafts') ? '<button class="b b-lg b-primary" id="main" disabled title="The posts you picked are being written">Writing…</button>' :
       firstReady ? '<a class="b b-lg b-ready" id="main" href="' + esc(pageUrl(firstReady.page)) + '">Read ' + NAMES[firstReady.key] + '\'s draft</a>' :
       '<button class="b b-lg b-primary" id="main" disabled title="Pick an idea first">Write my drafts</button>';
-    h += '<div class="bar-2"><p class="doing' + (st.busy ? ' busy' : '') + (st.go ? ' go' : '') + '" id="doing"><i></i>' + esc(st.text) + '</p>' + (st.busy ? '<p class="keep">Keep Claude open. You can do other things.</p>' : mixLine(n)) + '<span class="sp"></span>' +
-      (!writing && ds.some(function (d) { return !pickOf(d) && d.ideas.length && d.status !== 'writing'; }) ? '<button class="b b-quiet" id="recs" data-a="recs">Pick the recommended ones</button>' : '') +
-      '<p class="count">' + (n ? n + ' post' + (n > 1 ? 's' : '') + ' picked' : 'Nothing picked yet') + (ready ? ', ' + ready + ' ready to read' : '') + (UI.saved ? ' · <b>Saved ✓</b>' : '') + '</p>' + main + '</div>';
+    h += '<p class="count">' + (n ? n + ' post' + (n > 1 ? 's' : '') + ' picked' : 'Nothing picked yet') + (ready ? ', ' + ready + ' ready to read' : '') + (UI.saved ? ' · <b>Saved ✓</b>' : '') + '</p>' + main;
+  }
+  h += '<div class="menuwrap"><button class="b b-std" id="btn-more" data-a="menu" aria-haspopup="true" aria-expanded="' + UI.more + '">More</button>';
+  if (UI.more) h += '<div class="menu" id="menu"><button class="b b-quiet" id="btn-how" data-a="how" aria-expanded="' + (UI.panel === 'how') + '">How it works</button><button class="b b-quiet" id="btn-sources" data-a="sources" aria-expanded="' + (UI.panel === 'sources') + '">Sources</button><button class="b b-quiet" id="btn-days" data-a="days" aria-expanded="' + (UI.panel === 'days') + '">Posting days</button><span class="ver">LinkedIn content ' + esc(S.version) + '</span></div>';
+  h += '</div></div></header><div class="below">';
+  if (UI.offline) h += '<div class="note amber" id="offline" role="alert"><b>The board is not connected.</b> Your picks are saved. Press "Open the week board" above the prompt.</div>';
+  if (UI.asleep) h += '<div class="note amber" id="asleep" role="status"><b>The board is open in a newer tab.</b> This one has stopped updating. <button class="b b-std" id="wake" data-a="wake">Use this tab</button></div>';
+  if (S.latest) h += '<div class="note update" id="update"><b>Version ' + esc(S.latest) + ' of this tool is out.</b> You have ' + esc(S.version) + '. Update it in Claude under Customize, Plugins, then restart Claude.</div>';
+  var when = '<p class="when">' + range + 'today is ' + longDate(S.today) + '</p>';
+  if (!full) h += when;
+  if (full) {
+    h += '<div class="bar-2">' + when + (st.busy ? '<p class="keep">Keep Claude open. You can do other things.</p>' : mixLine(n)) + '<span class="sp"></span>' +
+      (!writing && ds.some(function (d) { return !pickOf(d) && d.ideas.length && d.status !== 'writing'; }) ? '<button class="b b-quiet" id="recs" data-a="recs">Pick the recommended ones</button>' : '') + '</div>';
     h += workHtml();
-    h += '<nav class="strip" aria-label="Days">' + ds.map(function (d) { var s = stateOf(d); return '<button class="b b-quiet" id="jump-' + d.key + '" data-a="jump" data-k="' + d.key + '"><span class="dot ' + s[0] + '"></span>' + NAMES[d.key].slice(0, 3) + ' ' + dayNum(d) + ' · ' + s[1] + '</button>'; }).join('') + '</nav>';
   }
   if (S.radar && S.radar.warn) h += '<div class="warn" id="radar-warn"><span><b>Your Radar digest is ' + S.radar.age_days + ' days old.</b> These ideas may miss this week\'s news.</span><button class="b b-std" data-a="radar" data-k="run">Run my Radar first</button><button class="b b-quiet" id="radar-ok" data-a="radar" data-k="ok">Carry on</button></div>';
   (S.problems || []).forEach(function (p) { h += '<div class="warn" role="alert"><span><b>' + esc(p) + '</b>' + (S.read_only ? '' : ' Nothing of yours was changed.') + '</span></div>'; });
-  return h + '</header>';
+  h += '</div>';
+  /* The days as tabs: the whole week, or one day at reading width. */
+  if (full) h += '<nav class="tabs" id="tabs" role="tablist" aria-label="Days"><button class="tab" id="tab-week" role="tab" data-a="allweek" aria-selected="' + !UI.day + '">Whole week</button>' +
+    ds.map(function (d) { var s = stateOf(d); return '<button class="tab" id="jump-' + d.key + '" role="tab" data-a="jump" data-k="' + d.key + '" aria-selected="' + (UI.day === d.key) + '"><span class="dot ' + s[0] + '"></span>' + NAMES[d.key].slice(0, 3) + ' ' + dayNum(d) + '<small>' + s[1] + '</small></button>'; }).join('') + '</nav>';
+  return h;
 }
 function emptyHtml(ds) {
   if (!ds.length) return '<div class="empty" id="empty"><h2>No posting days are left this week</h2><p>Today is ' + longDate(S.today) + '.</p><button class="b b-lg b-primary" id="go-next" data-a="week" data-k="next">Go to next week</button></div>';
   var w = waiting('plan_week'), st = status(), h = '<div class="empty" id="empty"><h2>No plan for ' + (S.which === 'this' ? 'this' : 'next') + ' week yet</h2><p>' + radarLine() + '</p>';
-  if (S.doing && S.doing.kind) h += '<div class="loading">' + esc(st.text) + '<div class="prog"><b></b></div></div><p>Keep Claude open. You can do other things.</p>';
+  if (S.doing && S.doing.kind) h += '<div class="loading">' + esc(st.text) + '<div class="prog" role="progressbar" aria-label="Working"><b></b></div></div><p>Keep Claude open. You can do other things.</p>';
   else if (w && late(w)) h += '<p class="doing go" id="doing"><i></i>' + GO + '</p>';
-  else if (w) h += '<div class="loading" id="doing">Claude is starting…<div class="prog"><b></b></div></div>';
+  else if (w) h += '<div class="loading" id="doing">Claude is starting…<div class="prog" role="progressbar" aria-label="Working"><b></b></div></div>';
   else h += '<button class="b b-lg b-primary" id="plan" data-a="plan"' + (S.read_only ? ' disabled' : '') + '>Plan my week</button>';
   return h + '</div>';
 }
@@ -283,9 +302,22 @@ function render() {
   if (!S) { if (UI.offline) morph($('#board'), '<div class="empty"><div class="note amber" id="offline" role="alert"><b>The board is not connected.</b> Your picks are saved. Press "Open the week board" above the prompt.</div></div>'); return; }
   var ds = days(), np = S.not_picked || [];
   var blank = !ds.length || !ds.some(function (d) { return d.ideas.length; });
+  /* In a narrow window six columns cannot be read: it opens on one day, the first that still needs a pick. */
+  if (!UI.dayAuto && !blank) {
+    UI.dayAuto = true;
+    if (window.innerWidth < 1040) UI.day = (ds.filter(function (d) { return !pickOf(d); })[0] || ds[0]).key;
+  }
+  if (UI.day && !ds.some(function (d) { return d.key === UI.day; })) UI.day = '';
+  var readyNow = ds.filter(function (d) { return ['draft_ready', 'text_approved', 'visual_ready', 'ready'].indexOf(d.status) >= 0 && pickOf(d); }).length;
+  if (!UI.news) document.title = (readyNow ? '(' + readyNow + ' ready) ' : '') + 'Week board';
   var h = headHtml(ds, !blank) + panelHtml() + missedHtml(ds);
   if (blank) h += emptyHtml(ds);
-  else h += '<div class="lanes" id="lanes" style="--n:' + ds.length + '">' + ds.map(laneHtml).join('') + '</div>';
+  else {
+    var at = ds.map(function (d) { return d.key; }).indexOf(UI.day), one = at >= 0 ? [ds[at]] : ds;
+    h += '<div class="lanes' + (at >= 0 ? ' one' : '') + '" id="lanes" style="--n:' + one.length + '">' + one.map(laneHtml).join('') + '</div>';
+    if (at >= 0) h += '<div class="daynav">' + (at > 0 ? '<button class="b b-std" id="day-prev" data-a="jump" data-k="' + ds[at - 1].key + '">← ' + NAMES[ds[at - 1].key] + '</button>' : '') + '<span class="sp"></span>' +
+      (at < ds.length - 1 ? '<button class="b b-std" id="day-next" data-a="jump" data-k="' + ds[at + 1].key + '">' + NAMES[ds[at + 1].key] + ' →</button>' : '') + '</div>';
+  }
   if (np.length && !blank) h += '<details class="np" id="np" open><summary>Ideas you did not pick (' + np.length + ')</summary><ul>' + np.map(function (x, n) { return '<li><span>' + esc(x.idea.hook) + '</span><button class="b b-quiet" data-a="putback" data-id="' + n + '">Put back on ' + (NAMES[x.day] || 'the board') + '</button></li>'; }).join('') + '</ul></details>';
   /* The drawing leaves the text of the element that has the focus as it was, so a pressed button would keep
      its old label ("Why this?" where it should read "Hide"). The focus is taken off and given back after. */
@@ -346,7 +378,9 @@ function send(action, okWords, after) {
   action.week = S.which;  // the week on screen, which is the one he means
   return api('/action', action).then(function (r) {
     if (r.status === 200 && r.body && r.body.ok) {
-      UI.saved = true;
+      UI.saved = true;  /* "Saved" shows for a few seconds after a save, not for ever */
+      clearTimeout(UI.savedTimer);
+      UI.savedTimer = setTimeout(function () { UI.saved = false; render(); }, 4000);
       if (r.body.event_id) see(r.body.event_id);
       if (after) after(r.body);
       if (okWords) toast(okWords);
@@ -364,7 +398,19 @@ function send(action, okWords, after) {
 }
 function load() { return api('/state?week=' + UI.week).then(function (r) { if (r.status === 200) setState(r.body); }, function () { setOffline(true); }); }
 function setOffline(v) { if (UI.offline !== v) { UI.offline = v; render(); } }
+/* A browser allows six connections to the board. Each open board tab held one for ever, and he gets a new tab
+   each time he presses "Open the week board" (review finding F08). The newest tab keeps the live connection;
+   an older one lets go of it and says so, with a button to take it back. */
+var tabs = window.BroadcastChannel ? new BroadcastChannel('linkedin-week-board') : null;
+if (tabs) tabs.onmessage = function (e) {
+  if (e.data !== 'newer' || UI.asleep) return;
+  UI.asleep = true;
+  if (es) { es.close(); es = null; }
+  render();
+};
 function connect() {
+  if (UI.asleep) return;
+  if (tabs) tabs.postMessage('newer');
   if (es) es.close();
   clearTimeout(retry);
   es = new EventSource('/stream?week=' + UI.week + '&t=' + T);
@@ -404,7 +450,7 @@ function act(a, id, k) {
   else if (a === 'saveadd') {
     var box = $('[data-add="' + k + '"]'), t = box ? box.value : '';
     if (!t.trim()) { toast('Type your idea first.'); return; }
-    send({ type: 'own_idea', day: k, text: t }, 'Your idea is ' + NAMES[k] + '\'s pick. Saved.', function () { UI.adding[k] = false; focusId = 'own-' + k; });
+    send({ type: 'own_idea', day: k, text: t }, 'Your idea is ' + NAMES[k] + '\'s pick. Saved.' + (d && READY.indexOf(d.status) >= 0 ? ' The draft written for the old pick is set aside.' : ''), function () { UI.adding[k] = false; focusId = 'own-' + k; });
     return;
   }
   else if (a === 'answer') { UI.answering[id] = !UI.answering[id]; focusId = UI.answering[id] ? 'ans-' + id : 'answer-' + id; }
@@ -423,7 +469,7 @@ function act(a, id, k) {
   else if (a === 'more') { send({ type: 'more_ideas', day: k }); return; }
   else if (a === 'recs') { focusId = 'main'; send({ type: 'pick_recommended' }, 'Recommended idea picked for every open day. Saved.'); return; }
   else if (a === 'putback') { var it = (S.not_picked || [])[+id]; send({ type: 'put_back', index: +id }, it ? 'Back on ' + (NAMES[it.day] || 'the board') + '.' : ''); return; }
-  else if (a === 'days' || a === 'sources' || a === 'how') { UI.panel = UI.panel === a ? '' : a; focusId = 'btn-' + a; }
+  else if (a === 'days' || a === 'sources' || a === 'how') { UI.panel = UI.panel === a ? '' : a; UI.more = false; focusId = UI.panel ? 'panel-close' : 'btn-more'; }
   else if (a === 'toggleday') { focusId = 'day-' + k; setDays(function (dd) { dd[k] = !dd[k]; }); return; }
   else if (a === 'startday') { focusId = 'start-' + k; setDays(function (dd, start) { start(k); }); return; }
   else if (a === 'week') { if (UI.week !== k) { UI.week = k; UI.panel = ''; UI.saved = false; UI.switching = true; connect(); } focusId = 'wk-' + k; }
@@ -431,11 +477,10 @@ function act(a, id, k) {
     if (k === 'run') { toast('Run your Radar as you do today, then press Plan my week again.'); return; }
     send({ type: 'radar_ok' }); return;
   }
-  else if (a === 'jump') {
-    var lane = document.getElementById('lane-' + k), L = $('#lanes');
-    if (lane && L) { L.scrollTo({ left: lane.offsetLeft - L.offsetLeft - 16, behavior: 'smooth' }); $('#app').scrollTo({ top: 0, behavior: 'smooth' }); lane.classList.add('flash'); setTimeout(function () { lane.classList.remove('flash'); }, 900); }
-    return;
-  }
+  else if (a === 'jump') { UI.day = k; UI.more = false; focusId = 'jump-' + k; var top = $('#app'); if (top) top.scrollTo({ top: 0 }); }
+  else if (a === 'wake') { UI.asleep = false; connect(); return; }
+  else if (a === 'allweek') { UI.day = ''; focusId = 'tab-week'; }
+  else if (a === 'menu') { UI.more = !UI.more; focusId = UI.more ? 'btn-how' : 'btn-more'; }
   else if (a === 'prepare') {
     if (openQuestions().length) { UI.panel = 'ask'; focusId = 'ask-' + openQuestions()[0].idea.id; }
     else { send({ type: 'write_drafts' }); return; }
@@ -461,6 +506,14 @@ $('#board').addEventListener('click', function (e) {
   var b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
   act(b.dataset.a, b.dataset.id, b.dataset.k);
+});
+document.addEventListener('keydown', function (e) {
+  var typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
+  if (e.key === 'Escape' && (UI.more || (UI.panel && UI.panel !== 'ask'))) { UI.more = false; UI.panel = ''; render(); var m = $('#btn-more'); if (m) m.focus(); return; }
+  if (typing || !UI.day || e.altKey || e.ctrlKey || e.metaKey) return;
+  var ds = days(), at = ds.map(function (d) { return d.key; }).indexOf(UI.day);
+  var to = e.key === 'ArrowLeft' ? ds[at - 1] : e.key === 'ArrowRight' ? ds[at + 1] : null;
+  if (to) { e.preventDefault(); act('jump', null, to.key); }
 });
 $('#board').addEventListener('keydown', function (e) {
   if (e.key !== 'Enter' || e.shiftKey) return;

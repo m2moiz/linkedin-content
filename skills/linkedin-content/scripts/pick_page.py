@@ -53,6 +53,7 @@ Spec (plain text everywhere; escaped here):
 
 from __future__ import annotations
 
+import his_text
 import base64
 import difflib
 import html
@@ -684,7 +685,7 @@ def load_boxes(path: str) -> list:
     if not f.is_file():
         return []
     try:
-        return json.loads(f.read_text(encoding="utf-8")).get(Path(path).name, [])
+        return json.loads(his_text.read(f)).get(Path(path).name, [])
     except (OSError, json.JSONDecodeError, AttributeError):
         return []
 
@@ -1475,7 +1476,7 @@ def build_html(spec: dict) -> str:
     out = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
            f"<title>{esc(spec['title'])}</title>",
            '<meta name="viewport" content="width=device-width,initial-scale=1">',
-           f"<style>{FONTS.read_text(encoding="utf-8") if FONTS.exists() else ''}\n{STYLE_SHEET.read_text(encoding="utf-8")}</style></head>",
+           f"<style>{his_text.read(FONTS) if FONTS.exists() else ''}\n{his_text.read(STYLE_SHEET)}</style></head>",
            f'<body class="body" style="{S["body"]}">']
     commands = spec.get("commands", [])
     if spec.get("options"):  # the numbers live on the cards
@@ -1579,7 +1580,7 @@ def main(argv: list[str]) -> int:
         return 2
     spec_path, out_path = Path(argv[1]), Path(argv[2])
     try:
-        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        spec = json.loads(his_text.read(spec_path))
         page = build_html(spec)
     except (OSError, json.JSONDecodeError) as e:
         print(f"pick_page: cannot read spec: {e}", file=sys.stderr)

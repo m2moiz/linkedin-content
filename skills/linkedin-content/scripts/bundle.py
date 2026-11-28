@@ -10,6 +10,7 @@ same files being read again by every helper. Standard library only. Nothing of h
 """
 from __future__ import annotations
 
+import his_text
 import datetime as dt
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ LIMIT = 60_000  # characters of one file; a longer one is cut and says so
 
 def part(title: str, path: Path, tail: int = 0) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = his_text.read(path)
     except (OSError, UnicodeDecodeError):
         return f"## {title}\n\n(not there)\n"
     if tail:

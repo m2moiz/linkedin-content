@@ -1,5 +1,5 @@
 {
-  "description": "The LinkedIn tool never opens LinkedIn. The rule is enforced by the bridge in register.js on every system; hooks/no_linkedin.py holds the same rule for hosts that run command hooks.",
+  "description": "The LinkedIn tool never opens LinkedIn. The bridge in register.js enforces that on every system. hooks/no_linkedin.py holds the same rule as a command hook; it is not wired in here, because a shell hook fails on a Windows PC without Git Bash. A host that loads no modules can add it by hand.",
   "modules": [
     "./register.js"
   ]

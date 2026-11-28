@@ -43,7 +43,7 @@ def _check_monday(monday: str) -> str:
 
 def _write_whole(path: Path, text: str) -> None:
     """Written to a temp file beside it, then renamed, so a crash never leaves half a file."""
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # one temp name per program, so two never share it
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(tmp, path)
@@ -75,6 +75,9 @@ def read_board(folder: Path, monday: str) -> dict | None:
         if not (isinstance(d, dict) and isinstance(d.get("key"), str) and isinstance(d.get("status"), str)
                 and isinstance(d.get("ideas"), list) and all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in d["ideas"])):
             raise Unreadable(f"Could not read weeks/{monday}/board.json")
+    if data.get("week") != monday:
+        # A copied week folder: saving it would write over the week its file names (review finding F05).
+        raise Unreadable(f"weeks/{monday}/board.json says it is the week of {str(data.get('week'))[:20]}. It looks like a copy of another week's folder")
     return data
 
 

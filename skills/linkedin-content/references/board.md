@@ -33,9 +33,9 @@ The Radar digest: `board_cli.py state` names the newest one under `radar` (`file
 
 1. Read the board: `board_cli.py state "<folder>" --week next` (or `--week this` when he planned the rest of this week). It lists the days he posts. Mid-week, only the days left are there. Sunday is a normal day when it is in the list.
 2. Read the sources exactly as `week-plan.md` section 1 says. A Radar digest older than 10 days is already flagged on the board; do not stop for it.
-3. Write three ideas for every day in the list, in one pass. No direction page, no stop between days. Each idea passes the four questions in `week-plan.md` section 2. The first idea of a day is the one you recommend.
-4. Check the week before saving: all three funnel stages when there are three days or more, at most two posts of one format, no source twice, no idea whose number, list or angle he posted in the last two months, the day rules in `pillars.md`.
-5. Save the whole week at once: write the batch to a file in `<folder>/.linkedin-content/` and run `board_cli.py put-ideas "<folder>" <file>`. If it is refused, read the reason, fix the batch, run it again.
+3. Lay out the week first, in your head, one line a day: the theme, the funnel stage, the format and the source of each day's first idea. Check that layout before you write: all three funnel stages when there are three days or more, at most two posts of one format, no source twice, no idea whose number, list or angle he posted in the last two months, the day rules in `pillars.md`.
+4. Then write and save one day at a time, in the order of the week. No direction page, no stop between days. Three ideas for the day, each passing the four questions in `week-plan.md` section 2; the first is the one you recommend. As soon as a day's three ideas are written, put them on the board: a batch that holds only that day, written to a file in `<folder>/.linkedin-content/`, then `board_cli.py put-ideas "<folder>" <file>`. He reads Monday's ideas while you write Tuesday's. If a batch is refused, read the reason, fix it, run it again.
+5. Do not put a day a second time to polish it: a second batch for a day sets its first ideas aside. A day is put again only when one of its ideas is wrong.
 
 ```json
 {"week": "2026-11-09",

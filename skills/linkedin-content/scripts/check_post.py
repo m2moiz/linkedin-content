@@ -17,6 +17,7 @@ Codes: no-at-sign, named-person, source-without-first-comment, ai-words, no-crit
        fact-check-stale (warn).
 """
 
+import his_text
 import argparse
 import json
 import re
@@ -49,11 +50,11 @@ def load_people(folder: Path) -> tuple[dict[str, bool], set[str]]:
     allowed: set[str] = set()
     pj = folder / "people.json"
     if pj.exists():
-        for p in json.loads(pj.read_text(encoding="utf-8")).get("people", []):
+        for p in json.loads(his_text.read(pj)).get("people", []):
             consent[p["name"]] = bool(p.get("consent"))
     facts = folder / "facts.md"
     if facts.exists():
-        text = facts.read_text(encoding="utf-8")
+        text = his_text.read(facts)
         m = re.search(r"## Names he allows(.*?)(?:\n## |\Z)", text, re.DOTALL)
         if m:
             allowed.update(f"{a} {b}" for a, b in NAME.findall(m.group(1)))
@@ -69,10 +70,10 @@ def quoted_nearby(text: str, name: str) -> bool:
 def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
     fails: list[str] = []
     warns: list[str] = []
-    post = (post_dir / "post.txt").read_text(encoding="utf-8")
+    post = his_text.read((post_dir / "post.txt"))
     comment_path = post_dir / "first-comment.txt"
-    comment = comment_path.read_text(encoding="utf-8") if comment_path.exists() else ""
-    facts_used = (post_dir / "facts-used.md").read_text(encoding="utf-8") if (post_dir / "facts-used.md").exists() else ""
+    comment = his_text.read(comment_path) if comment_path.exists() else ""
+    facts_used = his_text.read((post_dir / "facts-used.md")) if (post_dir / "facts-used.md").exists() else ""
     consent, allowed = load_people(folder)
 
     if "@" in post:
@@ -115,14 +116,14 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
 
     for m in OFFER_WORDS.finditer(post):
         word = m.group(1).lower()
-        facts_text = (folder / "facts.md").read_text(encoding="utf-8").lower() if (folder / "facts.md").exists() else ""
+        facts_text = his_text.read((folder / "facts.md")).lower() if (folder / "facts.md").exists() else ""
         if word.replace(" ", "") not in facts_text.replace(" ", "") and word not in facts_used.lower():
             warns.append(f"warn offer-invented: '{m.group(1)}' is offered but facts.md lists no such resource")
             break
 
     stamp = re.compile(r'<meta name="rendered-by" content="render.py ([0-9a-f]{16})">')
     for html in sorted(post_dir.glob("*/slide-*.html")):
-        page = html.read_text(encoding="utf-8")
+        page = his_text.read(html)
         m = stamp.search(page)
         if not m:
             continue  # rendered before stamps existed
@@ -162,10 +163,10 @@ def checked_text(post_dir: Path, post: str) -> str:
                 yield from strings(v)
     texts = [post]
     if (post_dir / "first-comment.txt").exists():
-        texts.append((post_dir / "first-comment.txt").read_text(encoding="utf-8"))
+        texts.append(his_text.read((post_dir / "first-comment.txt")))
     for spec in post_dir.glob("visual*.json"):
         try:
-            texts.extend(strings(json.loads(spec.read_text(encoding="utf-8"))))
+            texts.extend(strings(json.loads(his_text.read(spec))))
         except ValueError:
             continue
     return _normal("\n".join(texts))
@@ -183,8 +184,8 @@ def stale_claims(post_dir: Path) -> list[dict]:
     fc = post_dir / "reviews" / "fact-check.json"
     if not fc.exists() or not (post_dir / "post.txt").exists():
         return []
-    haystack = checked_text(post_dir, (post_dir / "post.txt").read_text(encoding="utf-8"))
-    data = json.loads(fc.read_text(encoding="utf-8"))
+    haystack = checked_text(post_dir, his_text.read((post_dir / "post.txt")))
+    data = json.loads(his_text.read(fc))
     return [{k: cl.get(k, "") for k in ("text", "source", "date", "url", "quote", "verdict")}
             for cl in data.get("claims", []) if is_stale(cl.get("text", ""), haystack)]
 
@@ -198,14 +199,14 @@ def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
     if not critiques:
         fails.append("fail no-critique: reviews/critique-<n>.md is missing; the critic must score the text before he sees it (references/critique.md)")
     for c in critiques:
-        head = c.read_text(encoding="utf-8")[:400]
+        head = his_text.read(c)[:400]
         if "kind: separate agent" not in head:
             warns.append(f"warn review-same-session: {c.name} was not written by a separate agent; say so in the delivery block")
     fc = rv / "fact-check.json"
     if not fc.exists():
         fails.append("fail no-fact-check: reviews/fact-check.json is missing; the fact checker opens every source first (references/writing.md)")
         return fails, warns
-    data = json.loads(fc.read_text(encoding="utf-8"))
+    data = json.loads(his_text.read(fc))
     # the fact checker also checks the image text and the first comment (Cowork test, 4 Nov 2026: nine image claims
     # were reported stale because only the caption was searched)
     haystack = checked_text(post_dir, post)

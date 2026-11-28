@@ -15,6 +15,7 @@ for his yes in the chat (references/learn.md, stage C).
 
 from __future__ import annotations
 
+import his_text
 import json
 import re
 import sys
@@ -38,7 +39,7 @@ def load_runs(folder: Path) -> list[dict]:
     runs = []
     for path in sorted(folder.glob("posts/*/run.json")):
         try:
-            run = json.loads(path.read_text(encoding="utf-8"))
+            run = json.loads(his_text.read(path))
         except json.JSONDecodeError as e:
             raise RunError(f"{path}: not JSON ({e})") from e
         for key in ("date", "post"):
@@ -55,7 +56,7 @@ def journal_entries(folder: Path) -> list[dict]:
         return []
     pat = re.compile(r"^- (\d{4}-\d{2}-\d{2}) · (.+?) · (\w+) · ([\w-]+) · (?:.*? · )?> \"(.*)\" · learned: (.+)$")
     out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in his_text.read(path).splitlines():
         if m := pat.match(line.strip()):
             out.append(dict(zip(("date", "post", "stage", "kind", "words", "learned"), m.groups())))
     return out

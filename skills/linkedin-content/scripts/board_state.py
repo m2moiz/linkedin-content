@@ -15,7 +15,7 @@ import copy
 import datetime as dt
 import re
 
-VERSION = "2.1.5"
+VERSION = "2.2.1"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -278,6 +278,8 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
     elif kind == "own_idea":
         day = _day(b, a["day"])
         _not_writing(day)
+        if day["status"] == "posted":
+            raise Refused(f"{NAMES[day['key']]} is marked as posted. Press \"Not posted after all\" first, then add your idea.")
         text = _text(a, "your idea")
         for i in day["ideas"]:
             i["state"] = "open"

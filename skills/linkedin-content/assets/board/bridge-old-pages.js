@@ -151,13 +151,22 @@
     el.style.cssText = 'position:fixed;z-index:70;top:22px;left:28px;max-width:230px;box-sizing:border-box;display:none;padding:7px 12px;border-radius:10px;' +
       'background:#1B1F27;color:#FFFFFF;font:600 13px/1.35 "Source Sans 3","Segoe UI",system-ui,sans-serif;box-shadow:0 4px 14px rgba(27,31,39,0.25)';
     document.body.appendChild(el);
-    var es = new EventSource('/stream?week=active&t=' + T);
-    es.onmessage = function (e) {
-      var d = (JSON.parse(e.data) || {}).doing || {};
-      el.textContent = d.kind ? doingWords(d) + '. Keep Claude open.' : '';
-      el.style.display = d.kind ? 'block' : 'none';
+    /* A post page holds its connection only while he looks at it: a browser allows six to the board, and
+       every page left open in a tab used to keep one (review finding F08). */
+    var es = null;
+    var listen = function () {
+      if (document.hidden) { if (es) { es.close(); es = null; } return; }
+      if (es) return;
+      es = new EventSource('/stream?week=active&t=' + T);
+      es.onmessage = function (e) {
+        var d = (JSON.parse(e.data) || {}).doing || {};
+        el.textContent = d.kind ? doingWords(d) + '. Keep Claude open.' : '';
+        el.style.display = d.kind ? 'block' : 'none';
+      };
+      es.onerror = function () { el.style.display = 'none'; };
     };
-    es.onerror = function () { el.style.display = 'none'; };
+    document.addEventListener('visibilitychange', listen);
+    listen();
   }
 
   function backLink(el) {

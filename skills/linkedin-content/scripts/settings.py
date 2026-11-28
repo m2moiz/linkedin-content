@@ -18,6 +18,7 @@ JSON: {"file": "settings.md", "exists": bool, "granola": "connected|no|unknown",
 
 from __future__ import annotations
 
+import his_text
 import argparse
 import datetime as dt
 import json
@@ -36,7 +37,7 @@ def read(folder: Path) -> dict:
     granola = "unknown"
     if f.exists():
         part = ""
-        for ln in f.read_text(encoding="utf-8").splitlines():
+        for ln in his_text.read(f).splitlines():
             if ln.startswith("## "):
                 part = ln[3:].strip().lower()
                 continue
