@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.2.5'
+const VERSION = '2.2.6'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -142,7 +142,9 @@ const FENCE_SHELL = [
   [/(^|[\s;&|(])(sudo|su|runas|doas)\s/i, 'running as another user'],
   [/(^|[\s;&|(])(gh|ssh|scp|sftp|ftp|rsync|sendmail|mail|mutt|telnet|nc|ncat)\s/i, 'sending something to another computer'],
   [/(^|[\s;&|(])(shutdown|reboot|halt|poweroff|restart-computer|stop-computer|logoff)\b/i, 'shutting the computer down'],
-  [/(^|[\s;&|(])(reg|schtasks|crontab|setx|sc|launchctl|systemctl|chmod\s+(-R\s+)?777|icacls|takeown|net\s+user)\b/i, 'changing the computer\'s settings'],
+  // "sc" and "reg" only with the words that change something: in PowerShell "sc" alone is the short name for
+  // writing a file, and a board job on Windows was refused for it (real session, 28 Nov 2026).
+  [/(^|[\s;&|(])(schtasks|crontab|setx|launchctl|systemctl|chmod\s+(-R\s+)?777|icacls|takeown|net\s+user|sc(\.exe)?\s+(create|config|delete|start|stop)|reg(\.exe)?\s+(add|delete|import|restore|load))\b/i, 'changing the computer\'s settings'],
   [/\b(curl|wget)(\.exe)?\b[^\n;&|]*\s(-X\s*(POST|PUT|PATCH|DELETE)|-d\b|--data[-\w]*|-F\b|--form[-\w]*|-T\b|--upload-file|--post-(data|file))/i, 'sending data to a website'],
   [/\b(invoke-webrequest|invoke-restmethod|iwr|irm)\b[^\n;&|]*-method\s+["']?(post|put|patch|delete)/i, 'sending data to a website'],
   [/\|\s*(sh|bash|zsh|pwsh|powershell|cmd|iex|invoke-expression)\b/i, 'running a downloaded script'],

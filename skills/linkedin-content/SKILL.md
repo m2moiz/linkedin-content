@@ -2,7 +2,7 @@
 name: linkedin-content
 description: Plan a week of LinkedIn posts and make each one, in the author's voice, from his LinkedIn folder. Use when the author says "set me up", "open my week board", "plan my week", "write my drafts", "plan next week", "plan this week", "just one post", "next post", "write the week", "another three", "what did you learn", or asks for a post, carousel or infographic for SAP partner executives. Reads his Radar digest, rules, facts and brand; shows the whole week on a board he clicks, three ideas a day, and each post on its own pages; learns from what he says and from every post it makes. Never posts, never opens LinkedIn.
 metadata:
-  version: "2.2.5"
+  version: "2.2.6"
   tier: portable
   owner: moiz
   provenance: "Built for one author's LinkedIn, run in the Code tab of Claude Desktop or any Claude Code session on his own computer, with a week board served from that computer. His rules, facts and words live in his LinkedIn folder, never in this skill."
