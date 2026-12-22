@@ -140,7 +140,7 @@ def post_dirs(folder: Path) -> dict[str, str]:
 
 
 def newest_page(folder: Path, post_dir: str | None) -> str:
-    """The page to open for a post: the newest .html in its folder, as a path under his folder."""
+    """Open the latest finished revision first. During preparation, open the most recent stage."""
     if not post_dir:
         return ""
     d = folder / post_dir
@@ -151,6 +151,10 @@ def newest_page(folder: Path, post_dir: str | None) -> str:
     if not pages:
         return ""
     stages = ("pick-text", "refining", "pick-visual", "ready")  # the order he meets them, for files of the same age
+    # The visual picker can be rebuilt after the final page. Stage takes precedence over mtime.
+    ready = newest_pages(folder, post_dir).get("ready")
+    if ready:
+        return f"{post_dir}/{ready}"
     best = max(pages, key=lambda p: (int(p.stat().st_mtime), max((n for n, st in enumerate(stages) if p.name.startswith(st)), default=-1), p.name))
     return f"{post_dir}/{best.name}"
 
@@ -313,19 +317,34 @@ def radar_places(folder: Path) -> list[Path]:
     return places
 
 
+def digest_revision(path: Path, date: str) -> int:
+    """The Markdown copy can keep its revision only in the first few lines."""
+    rx = re.compile(re.escape(date) + r"[-_]v(\d{1,5})\b", re.I)
+    match = rx.search(path.name)
+    if not match and path.suffix.lower() in (".md", ".txt") and not path.is_symlink():
+        try:
+            with path.open("rb") as f:
+                match = rx.search(f.read(1024).decode("utf-8", errors="replace"))
+        except OSError:
+            pass
+    return int(match.group(1)) if match else 0
+
+
 def newest_digest(folder: Path) -> tuple[str, Path] | None:
-    """The newest digest by the date in its name, with its file. A later file type wins a tie: .md, as it reads at once."""
+    """Compare dates, then revisions numerically. Prefer Markdown at the same revision."""
     found = []
     for place in radar_places(folder):
         try:
             for p in place.iterdir():
-                if p.is_file() and (m := RADAR.search(p.name)):
+                if not p.is_symlink() and p.is_file() and (m := RADAR.search(p.name)):
                     found.append((m.group(1), p.suffix.lower() == ".md", p))
         except OSError:
             continue
     if not found:
         return None
-    date, _, path = max(found, key=lambda x: (x[0], x[1], x[2].name))
+    latest = max(row[0] for row in found)
+    date, _, path = max((row for row in found if row[0] == latest),
+                        key=lambda x: (digest_revision(x[2], x[0]), x[1], x[2].name))
     return date, path
 
 
@@ -340,7 +359,10 @@ def radar(folder: Path, today: str) -> dict:
         age = (dt.date.fromisoformat(today) - dt.date.fromisoformat(date)).days
     except ValueError:
         age = None
-    return {"date": date, "age_days": age, "file": path.name, "where": where}
+    info = {"date": date, "age_days": age, "file": path.name, "where": where}
+    if revision := digest_revision(path, date):
+        info["revision"] = revision
+    return info
 
 
 def sources(folder: Path) -> dict:
@@ -412,3 +434,17 @@ def asset_file(assets: Path, rel: str) -> Path | None:
     except (OSError, ValueError):
         return None
     return target if target.is_file() else None
+
+
+def read_selection(folder: Path, monday: str) -> list[str]:
+    path = our_dir(folder) / ("dates-" + _check_monday(monday) + ".json")
+    try:
+        dates = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return dates if isinstance(dates, list) and all(isinstance(d, str) for d in dates) else []
+
+
+def save_selection(folder: Path, monday: str, dates: list[str]) -> None:
+    path = our_dir(folder) / ("dates-" + _check_monday(monday) + ".json")
+    _write_whole(path, json.dumps(sorted(set(dates))) + "\n")

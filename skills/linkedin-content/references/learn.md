@@ -29,7 +29,7 @@ Write `posts/<date>-<slug>/run.json` when the post is packed, every number from 
 
 Humanizer kinds: `x-not-y`, `tag-ending`, `ai-word`, `dash`, `fragment`, `cliffhanger`. Score parts use the six plain names ("the topic", "the opening line", "the middle", "the closing question", "the wording", "how shareable it is"). `stand_in: true` marks a run where someone else picked for him.
 
-Then run `python3 <skill>/scripts/learn.py <folder> --write`. It rewrites `lessons.md` from the last eight posts: the parts averaging under his bar, the tells found on two or more posts (marked "Avoid them while drafting"), visual checks that needed a fix, facts open on two or more posts, how often he picks the recommendation and what he picks instead, his latest comments, and the remarks waiting for his yes. The writer reads it before every post (`references/writing.md`). It is never shown to him as a page; the chat at the end of a session lists only what waits for his yes.
+Then run `python3 <skill>/scripts/learn.py <folder> --write`. It rewrites `lessons.md` from the last eight posts: the parts averaging under his bar, the tells found on two or more posts (marked "Avoid them while drafting"), visual checks that needed a fix, facts open on two or more posts, how often he picks the recommendation and what he picks instead, his latest comments, and the remarks waiting for his yes. When the folder holds fewer than eight `run.json` files and `lessons.md` already covers more posts than that, the earlier lessons stay under "Kept from earlier posts" until eight recorded posts exist. The writer reads it before every post (`references/writing.md`). It is never shown to him as a page; the chat at the end of a session lists only what waits for his yes.
 
 ## His numbers
 

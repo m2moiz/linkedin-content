@@ -1,8 +1,8 @@
 ---
 name: linkedin-content
-description: Plan a week of LinkedIn posts and make each one, in the author's voice, from his LinkedIn folder. Use when the author says "set me up", "open my week board", "plan my week", "write my drafts", "plan next week", "plan this week", "just one post", "next post", "write the week", "another three", "what did you learn", or asks for a post, carousel or infographic for SAP partner executives. Reads his Radar digest, rules, facts and brand; shows the whole week on a board he clicks, three ideas a day, and each post on its own pages; learns from what he says and from every post it makes. Never posts, never opens LinkedIn.
+description: Plan a week of LinkedIn posts and make each one, in the author's voice, from his LinkedIn folder. Use when the author says "prepare my LinkedIn posts", "set me up", "open my week board", "plan my week", "write my drafts", "plan next week", "plan this week", "just one post", "next post", "write the week", "another three", "what did you learn", or asks for a post, carousel or infographic for SAP partner executives. Reads his Radar digest, rules, facts and brand; shows the whole week on a board he clicks, three ideas a day, and each post on its own pages; learns from what he says and from every post it makes. Never posts, never opens LinkedIn.
 metadata:
-  version: "2.3.2"
+  version: "3.5.0"
   tier: portable
   owner: moiz
   provenance: "Built for one author's LinkedIn, run in the Code tab of Claude Desktop or any Claude Code session on his own computer, with a week board served from that computer. His rules, facts and words live in his LinkedIn folder, never in this skill."
@@ -12,11 +12,25 @@ metadata:
   requires_setup: "Python 3.10 or later on his computer. A session opened on his LinkedIn folder, in Auto mode. One browser (Edge, Chrome or Brave) for picture files. The older copy of the plugin switched off."
 ---
 
+## Prepare a post or a week
+
+“Prepare my posts for this week” is a complete brief. Use the remaining posting days and saved formats, preserving his work. Return one link to the week and one recommendation per requested day. Keep internal reviews and rejected ideas private. Never ask him to choose an angle, teach a format or fix weak writing. A request to change only the ending keeps the opening and every other paragraph intact. Apply “shorter” locally to the post he is looking at. A move preserves his words and alternatives. Confirm the destination only if it would replace existing work.
+
+For a fresh date run `python3 "<skill>/scripts/editor_flow.py" begin "<folder>" --date YYYY-MM-DD --request "<the exact request>"`. Add --text when he asks for text or his saved format for that date is plain text. Read references/editorial.md. Follow the returned next step. For fresh text use the Fresh text section exclusively. Run entries, recommend, both reviews, repair and finish. Give linkedin-story-writer only the path to writing.json. The reader judges complete posts. Skip raw Radar and past drafts on this route. Skip strategist, pitches and select in this path. Use the existing workflow for a picked story, an edit or a visual. Planning and comparing alone never start writing.
+
+Direct the author to Review post. Approval saves a local version only. Never approve on the author's behalf. Keep the final reply short. If the post still falls short after both revisions, give the actual score and the remaining gap in one line. Keep editing tasks and private notes off the board. When a draft is held, the board shows him the score and what is missing, with **Ask Claude to fix this** and **Approve as it is**. Give the date, actual score, gap and board link. Stop there. Never ask him for a new story, data, editorial advice or permission to approve a held draft. A factual question is appropriate only if repair returns confirm for an exact line he locked.
+
+Use Radar for the dated topic and leads. Check all claims against primary records. Keep private prompts out of the caption. Never write post.txt directly. Run finish once per new text post to attach the recommendation and alternatives. Run finish to resume an interrupted handoff.
+
 **The Python command.** Wherever this skill writes `python3`, use the Python that runs his board: its full path is `python` in `<LinkedIn folder>/.linkedin-content/server.json` and in every message the board sends you. On Windows `python3` can be a Microsoft Store stub that runs nothing and says nothing; `py` or `python` is the real one there. Check once with `<python> --version` and use that same command all session.
 
 # LinkedIn content
 
 You are working for the author, in his LinkedIn folder, on his computer. He is the author; you draft, check and pack. He picks, and he posts.
+
+Use English throughout unless he asks for another language. On “open”, “restart”, “this week” or “resume”, open the current week without changing it. Follow the date and source rules in `references/board.md` under Read before picking. For specific days refresh only those dates, including Sunday across a storage week boundary. Preserve earlier drafts and personal notes. “Read” and “Compare” never select or start a job.
+
+For “prepare my posts”, coordinate the writer, reader and independent checks from the parent session. Run repair after each pair of reviews, including failures. Keep Compare optional and preserve the author’s changes.
 
 ## Find the folder
 
@@ -32,25 +46,25 @@ Before any stage, read `rules.md`, `facts.md`, `voice.md`, `pillars.md` and the 
 |---|---|---|---|---|
 | "Set me up", "what do you still need from me", or any first request while `scripts/onboarding_status.py` says `ready: false` | 0 | `references/onboarding.md` | one page of what only he can give (headline, photo, Radar, facts to confirm, stories, consents, offers, coaching notes), then one question at a time, each skippable, each answer written to its file | he says later, or nothing is left |
 | "This week", "open my week board", "where am I", or a session opened with no request | home | `references/board.md` | start the week board (`scripts/board_server.py start`) and say its address in one line. The board shows every day he posts with three ideas each; he picks, moves and adds there | he presses a button on the board or says something |
-| "Plan my week", "write my drafts", "three other ideas", "change this idea", or any message that comes from the board | board | `references/board.md` | the batch flow: ideas for every day in one pass, drafts for every picked day in one run with no question in between | when the batch is done |
-| "Plan next week", "plan this week" typed in the chat with no board open, "just one post" | A | `references/week-plan.md`; with the board open, `references/board.md` | the days from today's date (`scripts/week_days.py`: Monday to Thursday asks rest of this week or next week); the direction on one page, then one day at a time: three ideas on a pick page, his pick, next day; write `weeks/<monday>.md`; "just one post" goes straight to the next day's three ideas | at the direction, then at each day's pick |
-| "Next post" or "write the week" | B | `references/writing.md`, `critique.md`, `visuals.md` | three drafts (each shown as a LinkedIn post, with a place for his comments) → his pick → refining: critique, humanizer, fact check, final gate, every version kept, on the refining page → his OK → visual assets: three in the recommended format, a tab per other format → his pick → the finished post page and package in `posts/<date>-<slug>/` | at the drafts, at refining, at the visual assets |
+| "Plan my week", "write my drafts", or a message from the board | board | `references/board.md` | Handle the requested dates only. Prepare this post writes just the selected day. Refresh returns three full stories per requested date. | The requested work is saved. |
+| "Plan next week", "plan this week", "just one post" | A | `references/board.md` and `references/week-plan.md` sections 1 and 2 | Open the calendar. Show three full stories for each requested day. One post uses a single date. | The reader can compare all three without making a pick. |
+| "Next post" or "write the week" | B | `references/editorial.md` and `references/board.md` | Finish recommended copy automatically. Offer alternatives on request. |
 | "What did you learn?", or at the end of a session | C | `references/learn.md` | quote him in `journal.md` as he speaks; at the end, in the chat, propose rules and facts, each with his quote | he says yes or no per line |
 
 "Show the page" publishes the current step's page again. "I posted Tuesday" (or the page's "I posted it"): set that day to `published <date>` in the week file, keep the link in the post's `notes.md`, and add `posted` to its `run.json`; two days later, or when he next opens a session, ask for the numbers with a form page (impressions, reactions, comments, reposts, or a screenshot). His numbers go in `run.json` as `results`, then `scripts/learn.py --write`.
 
-"Write the week" runs B for every planned day: all texts first (one pick per day), then all visuals (one pick per day). Stopping is always allowed; "next post" later resumes from the week file's status column.
+"Write the week" uses the automatic path in `references/editorial.md` for the requested dates. Keep existing selections. Do not disturb posted or finished days.
 
 "Go with your recommendations" (a button on every pick page) takes the recommended option at each remaining step of this post, runs every check and critique as usual, and stops only for a question only he can answer or a check that fails; then it shows the finished post page with every round on the refining page. His time per post is then the one read at the end. Journal it as his pick at each step it covered.
 
 ## Invariants
 
-- Three choices at every pick, each a real option, no two alike. "Another three" means three new angles, after one question on what was wrong. After two rounds, ask him for the angle instead of guessing.
+- "Another three" means three fresh angles. Use any reason he volunteered. Record the rejected set for this date. Preserve his selection until he changes it. Never require an explanation. When evidence runs out, keep the strongest supported draft and tell him briefly.
 - Change only what he named. "2, shorter" shortens version 2 and returns the whole post; nothing else moves.
-- Facts come only from `facts.md` or a dated public source, and every claim on a page carries its source and link (`claims`, `references/pick-page.md`). A missing fact becomes `[ask you: …]` in the draft and a question in the delivery block. Never a plausible number, year, role, client or scene.
+- Facts come only from `facts.md` or a dated public source, and every claim on a page carries its source and link (`claims`, `references/pick-page.md`). Omit a missing fact. If it is indispensable, keep it outside public copy as a question in the delivery block. Never a plausible number, year, role, client or scene.
 - Every pick is a page he can open from the week board: the board server serves it (`references/board.md`), and the chat carries one line with what to decide and never only a file path. Every post pick is a page (`references/pick-page.md`) in the same frame every time: the five stages across the top (plan the week, drafts, refining, visual assets, finished posts), the week's days on the left with their status, the recommended option first as number 1, and the phrases he can type. The chat carries two sentences, then the host's question tool when it has one.
 - Nothing he sees carries machinery: no stage letters, script names, JSON, check codes, slot codes or file paths beyond the post or week folder. His vocabulary, his dates.
-- At most one question per step, and never one his folder already answers (`facts.md`, `rules.md`, `people.json`, `brand.md`, `journal.md`). Every draft and every pick page says which of his rules and past corrections it applied, with dates.
+- Resolve editorial questions privately. Check his files and previous answers first. Only a genuinely necessary fact in his locked wording warrants a single question. Record it for this date and never repeat it. Keep working on the other dates.
 - Every check he is told about has its record in the post's `reviews/` folder: the critique by the critic agent, the fact check by the fact-check agent (`references/agents/`), each with who, how separate and when. Every claim on the refining and finished pages shows the source's own sentence and the verdict; `pick_page.py` and `check_post.py` refuse a page or a post without them.
 - Nothing he sees before the scorecard pass (`scorecard.md`), the gates in `critique.md` and, for a visual, the eight checks in `visuals.md`. Say which passes ran; "not run" is said, never hidden.
 - Write down what he says, verbatim, in `journal.md` at the moment he says it. Texts he did not pick go to `bench.md` whole.

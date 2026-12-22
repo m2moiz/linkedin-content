@@ -2,9 +2,11 @@
 """Claude's way in to the week board. Standard library only.
 
   board_cli.py put-ideas    <folder> <file.json>     IdeasBatch: {"week":"2026-11-09","days":{"mon":{"theme":"...","ideas":[Idea x3]}}}
+  board_cli.py recommend    <folder> --date YYYY-MM-DD    keep a pick or choose a supported recommendation
   board_cli.py set-status   <folder> <day> <status> [--post-dir posts/2026-11-09-slug] [--note "..."] [--week <monday>]
   board_cli.py doing        <folder> <kind> [--day mon --n 1 --total 3] [--week <monday>]    "doing <folder> idle" clears it
   board_cli.py take-journal <folder> [--week <monday>]   prints and empties journal_queue
+  board_cli.py calendar     <folder> [--week this|next]  dates and their storage weeks, including Sunday
   board_cli.py state        <folder> [--week next]       prints the Board JSON
 
 It talks to the running server when .linkedin-content/server.json is live; otherwise it uses the same rules and
@@ -43,6 +45,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("put-ideas")
     p.add_argument("folder", type=Path)
     p.add_argument("file", type=Path)
+    p.add_argument("--job", type=int, help="Reader refresh job ID, paired with --date.")
+    p.add_argument("--date", help="Require three readable stories for this exact ISO date.")
+    p = sub.add_parser("recommend", help="Prepare a requested date without disturbing an existing choice.")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--date", required=True)
     p = sub.add_parser("set-status")
     p.add_argument("folder", type=Path)
     p.add_argument("day")
@@ -68,6 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("take-journal")
     p.add_argument("folder", type=Path)
     p.add_argument("--week")
+    p = sub.add_parser("calendar")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--week", choices=("this", "next"), default="this")
     p = sub.add_parser("state")
     p.add_argument("folder", type=Path)
     p.add_argument("--week")
@@ -80,7 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not store.is_linkedin_folder(folder):
             raise state.Refused(f"Not a LinkedIn folder (no LINKEDIN.md): {folder}")
-        if a.cmd == "put-ideas":
+        if a.cmd == "recommend":
+            out = send(folder, {"cmd": "recommend", "date": a.date})
+        elif a.cmd == "put-ideas":
             try:
                 with open(a.file, encoding="utf-8-sig") as f:  # Windows PowerShell puts a byte order mark first
                     batch = json.load(f)
@@ -88,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise state.Refused(f"Could not read {a.file}.") from None
             except ValueError as e:
                 raise state.Refused(f"{a.file} is not valid JSON: {e}") from None
-            out = send(folder, {"cmd": "put_ideas", "batch": batch})
+            out = send(folder, {"cmd": "put_ideas", "batch": batch, "date": a.date, "job": a.job})
         elif a.cmd == "set-status":
             out = send(folder, {"cmd": "set_status", "day": a.day, "status": a.status, "post_dir": a.post_dir,
                                 "note": a.note, "week": a.week})
@@ -106,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "take-journal":
             out = send(folder, {"cmd": "take_journal", "week": a.week})["journal"]
         else:
-            out = send(folder, {"cmd": "state", "week": a.week})
+            out = send(folder, {"cmd": a.cmd, "week": a.week})
     except state.Refused as e:
         print(f"Refused: {e}")
         return 2

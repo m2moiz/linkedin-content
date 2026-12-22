@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '2.3.2'
+const VERSION = '3.5.0'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -215,11 +215,11 @@ let pythonName = 'python3' // the name that started the server on this computer,
 // Jobs. A job that needs no chat with him runs as its own background agent, beside the session and beside
 // other jobs, so a small ask never waits behind a post. The rest go to the session, one at a time.
 const MAX_SIDE = 8 // a whole week of posts and two small asks at once; Claude Code itself allows 20
-const SIDE_KINDS = ['plan_week', 'more_ideas', 'change_idea', 'write_drafts']
-const FIRST = { change_idea: 0, more_ideas: 1, plan_week: 2, write_drafts: 3 } // short jobs go first
+const SIDE_KINDS = ['plan_week', 'more_ideas', 'change_idea', 'write_drafts', 'fix_post']
+const FIRST = { change_idea: 0, more_ideas: 1, plan_week: 2, fix_post: 3, write_drafts: 4 } // short jobs go first
 // The model each kind of job is written with. Writing ideas and drafts goes to the faster model; the critic,
-// who judges the result, keeps the strongest one (agents/critic.md).
-const MODEL = { plan_week: 'sonnet', more_ideas: 'sonnet', change_idea: 'sonnet', write_drafts: 'sonnet' }
+// who judges the result, keeps the strongest one (agents/critic.md). So does a post that fell short once.
+const MODEL = { plan_week: 'sonnet', more_ideas: 'sonnet', change_idea: 'sonnet', write_drafts: 'sonnet', fix_post: 'opus' }
 const todo = [] // jobs read from the board and not started: { ev, text }
 const side = new Map() // agent id -> job id, for the background agents that are running
 const helpers = new Map() // agent id of a helper one of them started (critic, fact checker) -> job id
@@ -231,6 +231,9 @@ let canSpawn = null // null: not tried yet. false: this Claude Code cannot, so e
 const WRITER = 'linkedin-content:linkedin-writer'
 let hasWriter = null // false once this Claude Code has refused the writer agent's name
 let mainJob = null // the job the session is working on
+let mainStopped = false // he pressed Stop on that job: the session's turn is ending and runs nothing more
+const stopped = new Set() // agents whose job he stopped, and their helpers: every tool call of theirs is refused
+const STOPPED = 'He pressed Stop on the week board, so this work is over. Write nothing, start nothing and end your turn now.'
 const handled = new Set() // event ids already passed on (or ignored), for this server
 const told = new Set() // failures already shown, so each shows once
 const waiting = [] // prompts refused while the session was stopped, sent again after the turn
@@ -286,12 +289,16 @@ function whereLine() {
     (folder ? ' His LinkedIn folder is "' + folder + '".' : '') + ' Use these paths as given; do not search the disk for them.'
 }
 
+// How a finished draft is changed and checked again, for a note on a page and for "Ask Claude to fix this".
+const EDIT_STEPS = 'For a requested edit, use the page folder. Update the post and comment together. Keep the chosen visual unless the author changes it. First apply the consistency check in references/board.md under "After an edit". Start the independent fact checker and critic together on the saved revision and actual visual. Give both reviewers the current request as private editorial context, including any exact wording he supplied. Separate preferences from facts. A comment grants no permission to disclose a client or present an illustration as real. Wait for both. Remove unsupported claims, keep illustrations conditional and follow the author’s exact wording. Rebuild BOTH refining and ready pages from the latest text with pick_page.py before finishing the job. Set ready only if the independent critique passes every gate and the average is at least 8. If the post falls short, fix the weakest point once, then recheck with both reviewers. For a weak opening, first read or reader value, change the angle within the chosen story as described in “When an opening falls short”. Read the latest critique before the edit. Preserve any exact words he asked to keep. Never reuse a rejected opening just because the format was selected. If it still falls short, use draft_ready with a reason under 200 characters. Never ask him to request a redraw.'
+
 // One fixed instruction for each kind of board action. An unknown kind gives null.
 function promptFor(ev) {
   const week = plainName(ev.week) || 'this week'
   const day = plainName(ev.day) || 'the day he chose'
   const idea = plainName(ev.idea_id) || 'the idea he chose'
   const page = plainName(ev.page, true)
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(ev.date || '') ? ev.date : ''
   let ask = null
   if (ev.kind === 'plan_week') {
     ask = 'Use the linkedin-content skill: plan the week of ' + week + ' for the week board. Write the ideas one day at a time and put each day on the board with board_cli.py put-ideas as soon as its three ideas are written, as references/board.md describes.'
@@ -300,16 +307,43 @@ function promptFor(ev) {
   } else if (ev.kind === 'change_idea') {
     ask = 'Use the linkedin-content skill: he asked on the week board to change the idea ' + idea + ' (' + day + ', week of ' + week + '). Rewrite that one idea the way his words below ask and put it back on the board with board_cli.py put-ideas, as references/board.md describes.'
   } else if (ev.kind === 'write_drafts' && ev.day) {
-    ask = 'Use the linkedin-content skill: write the post for ' + day + ' of the week of ' + week + ', for the picked idea ' + idea + ', as "Write my drafts" in references/board.md describes for one day. Start with board_cli.py take-journal. Run board_cli.py set-status ' + day + ' writing before you write, and board_cli.py set-status ' + day + ' draft_ready with --post-dir when its pages are written. Write only this day.'
+    ask = 'Use the linkedin-content skill: write the post for ' + day + ' of the week of ' + week + ', for the picked idea ' + idea + ', as "Write my drafts" in references/board.md describes for one day. Start with board_cli.py take-journal. Run board_cli.py set-status ' + day + ' writing before you write, and board_cli.py set-status ' + day + ' with --post-dir and the checked status when its pages are written. Write only this day.'
   } else if (ev.kind === 'write_drafts') {
     ask = 'Use the linkedin-content skill: write the drafts for every picked day of the week of ' + week + ', as the batch in references/board.md describes. Start with board_cli.py take-journal, and report progress with board_cli.py doing and board_cli.py set-status.'
   } else if (ev.kind === 'page_says') {
-    ask = 'Use the linkedin-content skill: he sent a note from one of the post pages' + (page ? ' (' + page + ')' : '') + '. Treat his words below as his answer or comment on that page and carry on with that post, as references/board.md describes. Report progress with board_cli.py set-status.'
+    ask = 'Use the linkedin-content skill: he sent a note from one of the post pages' + (page ? ' (' + page + ')' : '') + '. Treat his words below as his answer or comment on that page and carry on with that post, as references/board.md describes. Report progress with board_cli.py set-status. ' + EDIT_STEPS + (day && week ? ' Use set-status for ' + day + ' with --week ' + week + ' and --post-dir for this post.' : '')
+  }
+  else if (ev.kind === 'fix_post') {
+    const dir = /^posts\/[\w.-]{1,120}$/.test(ev.review_dir || '') && !ev.review_dir.includes('..') ? ev.review_dir : 'of that day'
+    ask = 'Use the linkedin-content skill: he pressed "' + (ev.text === 'check' ? 'Check this version' : 'Ask Claude to fix this') + '" on the week board for the post for ' + day + ' of the week of ' + week + ', in the folder ' + dir + '. ' +
+      (ev.text === 'check'
+        ? 'Keep his words exactly as they stand and have them checked: run the independent critic and the fact checker on the saved text. Change a line only when the fact checker finds it untrue, and then only that line.'
+        : 'Read the latest critique and fact check in its reviews folder. Fix what they hold against the post, the lowest mark first, and keep everything else as it stands. Take out or reword a line no source of his supports.') +
+      ' This is a new request with its own two improvements: write it in request.txt first and, where the folder has a brief.json, run editor_flow.py brief again. ' + EDIT_STEPS +
+      ' Use set-status for ' + day + ' with --week ' + week + ' and --post-dir ' + dir + '.'
   }
   else if (ev.kind === 'link_folder') {
     ask = 'Use the linkedin-content skill: he asked on the week board to link a folder of his own (course or training material to read every week). Ask him in the chat for the full path of the folder and one line on what it holds, then add it as references/onboarding.md describes for "add my <name> folder". When it is done, run board_cli.py doing idle so the board stops waiting.'
   }
-  return ask === null ? null : ask + whereLine() + quoted(ev.text)
+  if (ask && ['more_ideas', 'plan_week', 'change_idea', 'write_drafts'].includes(ev.kind)) {
+    if (date) {
+      ask += ' The requested calendar date is ' + date + '. The storage Monday is ' + week + ', even when Sunday precedes that Monday. Match this date exactly in calendar. Write only this date.'
+      if (ev.kind === 'more_ideas' && ev.text === 'Read before picking' && Number.isSafeInteger(ev.id)) {
+        ask += ' Every put-ideas call for this request must include --job ' + ev.id + ' --date ' + date + '. Keep the batch week ' + week + '. If refused, correct the flagged cards and resubmit to the same job. Do not copy Radar openings. Only put a required factual question in needs. Leave optional requests out or use optional_note.'
+      }
+    }
+    ask += ' Use English. Use board_cli.py calendar to find the requested calendar date, including days outside the default schedule. Pass --week ' + week + ' to state, set-status and take-journal. Use the actual date from that week, including Sunday.'
+    if (ev.kind !== 'write_drafts') {
+      if (!date && ev.kind !== 'change_idea') ask += ' Pass --date YYYY-MM-DD to put-ideas for each date from calendar.'
+      ask += ' Follow Read before picking in references/board.md. Include a full story, source, locator, digest_ref and alternative hook for each suggestion. Only use an existing id when changing one idea.'
+    } else {
+      ask += ' Preserve his selected story and edits. Read private_note as feedback only. Never copy it into a post. Honor his answer and format. Finish the chosen post directly. Review the final words and actual visual together. Recheck and rescore after changes. Rebuild both review and finished pages before returning. Use ready when all checks pass and no approval remains, otherwise draft_ready.'
+    }
+  }
+  if (ask && ['write_drafts', 'page_says', 'fix_post'].includes(ev.kind)) {
+    ask += ' Follow references/editorial.md. Preserve exact author edits. Run the independent checks on the final revision. Require 8 overall and 8 each for topic, hook and CTA. Never ask him to fix the draft.'
+  }
+  return ask === null ? null : ask + whereLine() + (ev.kind === 'fix_post' || (ev.kind === 'more_ideas' && ev.text === 'Read before picking') ? '' : quoted(ev.text))
 }
 
 async function logLine($, line) {
@@ -421,7 +455,7 @@ function sideLines(ev) {
 }
 
 function nameOf(ev) {
-  const what = { plan_week: 'plan the week', more_ideas: 'three other ideas', change_idea: 'change an idea', write_drafts: 'write the post' }[ev.kind] || 'board job'
+  const what = { plan_week: 'plan the week', more_ideas: 'three other ideas', change_idea: 'change an idea', write_drafts: 'write the post', fix_post: 'fix the post' }[ev.kind] || 'board job'
   return what + (ev.day ? ' for ' + plainName(ev.day) : '')
 }
 
@@ -477,14 +511,13 @@ async function pump($) {
 }
 
 // One job has ended, the way its runner sees it. The board checks whether the work arrived.
-async function finish($, id, state, why, tokens) {
-  beats.delete(id)
-  asking.delete(id)
-  shownAsking.delete(id)
+async function finish($, id, state, why, tokens, isOver) {
   const body = { state }
   if (why) body.why = why
-  if (calls.has(id)) { body.tools = calls.get(id); calls.delete(id) }
+  if (calls.has(id)) body.tools = calls.get(id)
   if (tokens) body.tokens = tokens
+  if (isOver) body.over = true // a background agent and its helpers have ended: nothing more will arrive
+  forget(id)
   await report($, id, body)
 }
 
@@ -552,7 +585,7 @@ async function sideTurnOver($, agentId, isAborted) {
   }
   side.delete(agentId)
   for (const [helper, job] of helpers) if (job === id) helpers.delete(helper)
-  await finish($, id, isAborted ? 'failed' : 'done', isAborted ? 'It was stopped.' : '', await tokensOf($, agentId))
+  await finish($, id, isAborted ? 'failed' : 'done', isAborted ? 'It was stopped.' : '', await tokensOf($, agentId), true)
   pump($)
 }
 
@@ -563,7 +596,7 @@ async function sweep($) {
     if (status === 'completed' || status === 'failed' || status === 'killed') {
       const id = side.get(agentId)
       side.delete(agentId)
-      await finish($, id, status === 'completed' ? 'done' : 'failed', status === 'completed' ? '' : 'It was stopped.', await tokensOf($, agentId))
+      await finish($, id, status === 'completed' ? 'done' : 'failed', status === 'completed' ? '' : 'It was stopped.', await tokensOf($, agentId), true)
     }
   }
   if (side.size < MAX_SIDE && todo.length) pump($)
@@ -627,6 +660,40 @@ async function readPicked($) {
   } catch (e) { /* the count is a comfort, not a need */ }
 }
 
+// Stop on the board ends the work here. Claude Code has no call that ends one background agent, so its next
+// tool call is refused with the reason, and so is every call of a helper it started. Its place is free at once.
+async function endStopped($) {
+  if (!side.size && mainJob === null) return
+  let ids = []
+  try {
+    const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/stopped?t=' + encodeURIComponent(info.token))
+    ids = answer.ok ? JSON.parse(answer.text) : []
+  } catch (e) {
+    return // the next reading asks again
+  }
+  if (!Array.isArray(ids)) return
+  for (const [agentId, id] of [...side]) {
+    if (!ids.includes(id)) continue
+    side.delete(agentId)
+    stopped.add(agentId)
+    for (const [helper, job] of [...helpers]) if (job === id) { helpers.delete(helper); stopped.add(helper) }
+    forget(id)
+    await logLine($, 'stop: job ' + id + ' was stopped on the board')
+  }
+  if (mainJob !== null && !mainStopped && ids.includes(mainJob)) {
+    mainStopped = true
+    forget(mainJob)
+    await logLine($, 'stop: job ' + mainJob + ' was stopped on the board')
+  }
+}
+
+function forget(id) {
+  beats.delete(id)
+  asking.delete(id)
+  shownAsking.delete(id)
+  calls.delete(id)
+}
+
 async function poll($) {
   if (!info || isPolling) return
   isPolling = true
@@ -647,6 +714,7 @@ async function poll($) {
       if (text !== null) todo.push({ ev, text })
     }
     if (events.length > 0) await saveCursor($)
+    await endStopped($)
     await pump($)
     if (polls % 5 === 4 && side.size) await sweep($)
     if (polls++ % 3 === 0) await readPicked($)
@@ -739,6 +807,7 @@ export function register(on) {
   on('tool.call', async ($, e, next) => {
     if (reachesLinkedIn(e)) return { deny: NEVER_LINKEDIN }
     const caller = e && e.agentId
+    if (caller ? stopped.has(caller) : mainStopped) return { deny: STOPPED }
     if (caller && (side.has(caller) || helpers.has(caller))) {
       const why = fenced(e, folder)
       if (why) {
@@ -783,6 +852,7 @@ export function register(on) {
     const started = await next(e)
     const parent = e && e.parentAgentId
     const job = parent ? (side.has(parent) ? side.get(parent) : helpers.get(parent)) : undefined
+    if (parent && stopped.has(parent) && started && started.agentId) stopped.add(started.agentId)
     if (typeof job === 'number' && started && started.agentId) {
       helpers.set(started.agentId, job)
       // "linkedin-content:linkedin-critic" is kept as "critic": the name a reader of the trace would use
@@ -796,6 +866,9 @@ export function register(on) {
     const agentId = e && e.agentId
     if (agentId && side.has(agentId)) {
       await sideTurnOver($, agentId, !!e.isAborted)
+    } else if (!agentId && mainJob !== null && mainStopped) {
+      mainJob = null
+      mainStopped = false
     } else if (!agentId && mainJob !== null) {
       const id = mainJob
       mainJob = null

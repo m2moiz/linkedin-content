@@ -26,6 +26,8 @@ from pathlib import Path
 RECENT = 8  # runs the watch list looks back over
 # he says it again: the skill broke something he had already told it (4 Nov test: "I already told you that")
 REPEAT = re.compile(r"\b(already told you|i told you|told you that|as i said|i said it before|again and again|how many times)\b", re.IGNORECASE)
+KEPT, FOR_HIS_YES = "## Kept from earlier posts", "## For his yes, at the end of the session"
+BUILT_FROM = re.compile(r"^From the (?:only post|last (\d+) posts)\b", re.MULTILINE)
 HUMANIZER_KINDS = {"x-not-y": "“X, not Y” lines", "tag-ending": "tacked-on endings", "ai-word": "words from your AI-tell list",
                    "dash": "dashes", "fragment": "stacked fragments", "cliffhanger": "fake cliffhangers"}
 
@@ -97,7 +99,7 @@ def watch_list(runs: list[dict]) -> dict:
             bars.append(final["bar"])
         for name, value in (final.get("parts") or {}).items():
             parts[name].append(value)
-    bar = max(bars) if bars else 7  # the pass line since 28 Nov 2026 (references/critique.md)
+    bar = max([8, *bars])  # Compare older runs with the current scorecard.
     weak = sorted(((sum(v) / len(v), name, len(v)) for name, v in parts.items() if sum(v) / len(v) < bar), key=lambda t: t[0])
     tells = Counter(f["kind"] for r in recent for f in r.get("humanizer", []))
     tell_posts = Counter(k for r in recent for k in {f["kind"] for f in r.get("humanizer", [])})
@@ -130,17 +132,34 @@ def watch_list(runs: list[dict]) -> dict:
             "stand_in": sum(1 for r in recent if r.get("stand_in")), "readers": scored}
 
 
+def earlier_lessons(folder: Path, runs: list[dict]) -> str:
+    """The section to carry over when lessons.md covers more posts than there are run.json files to rebuild it from.
+    A folder can hold lessons from eight posts and no record of them; a rebuild from one post would lose them.
+    Eight recorded posts fill the window, so from then on the earlier lessons go."""
+    path = folder / "lessons.md"
+    if not path.exists() or len(runs) >= RECENT:
+        return ""
+    text = his_text.read(path).split(FOR_HIS_YES)[0]
+    if KEPT in text:
+        return text[text.index(KEPT):].strip()
+    built = BUILT_FROM.search(text)
+    if not built or int(built[1] or 1) <= len(runs):
+        return ""
+    body = re.sub(r"^## ", "### ", text[built.start():].strip(), flags=re.MULTILINE)
+    return f"{KEPT}\n\nThe records of these posts are not in this folder. Where they differ from the lessons above, the ones above are newer.\n\n{body}"
+
+
 def _num(x: float) -> str:
     return f"{x:.1f}".rstrip("0").rstrip(".")
 
 
-def render(runs: list[dict], props: list[dict]) -> str:
+def render(runs: list[dict], props: list[dict], earlier: str = "") -> str:
     w = watch_list(runs)
     intro = ("The skill's own watch list, rewritten by `learn.py` after every post. It is not a rule file: your rules in "
              "`rules.md` win over anything here, and nothing here changes them. The writer reads it before it writes.")
     lines = ["# Lessons", "", intro, ""]
     if not runs:
-        return "\n".join(lines + ["No post has been packed yet, so there is nothing to watch for.", ""])
+        return "\n".join(lines + ["No post has been packed yet, so there is nothing to watch for.", ""] + ([earlier, ""] if earlier else []))
     lines.append(("From the only post so far" if w["runs"] == 1 else f"From the last {w['runs']} posts")
                  + (f" ({w['stand_in']} with a stand-in's picks, not yours)" if w["stand_in"] else "") + ".")
     lines += ["", "## Work on these first", ""]
@@ -186,9 +205,11 @@ def render(runs: list[dict], props: list[dict]) -> str:
     if w["comments"]:
         lines += ["", "## His latest comments, in his words", ""]
         lines += [f"- “{c}”" for c in w["comments"]]
+    if earlier:
+        lines += ["", earlier]
     waiting = [p for p in props if p["propose"]]
     once = [p for p in props if not p["propose"]]
-    lines += ["", "## For his yes, at the end of the session", ""]
+    lines += ["", FOR_HIS_YES, ""]
     if waiting:
         lines += [f"- Proposal: “{p['words']}” (said {p['times']} times: {'; '.join(p['where'])})." for p in waiting]
     else:
@@ -211,7 +232,7 @@ def main(argv: list[str]) -> int:
     except RunError as e:
         print(f"learn: {e}", file=sys.stderr)
         return 1
-    text = render(runs, proposals(journal_entries(folder)))
+    text = render(runs, proposals(journal_entries(folder)), earlier_lessons(folder, runs))
     if len(argv) == 3:
         (folder / "lessons.md").write_text(text, encoding="utf-8")
         print(f"lessons: {folder / 'lessons.md'} ({len(runs)} runs)")

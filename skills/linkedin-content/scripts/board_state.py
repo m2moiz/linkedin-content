@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+from difflib import SequenceMatcher
 import re
 
-VERSION = "2.3.2"
+VERSION = "3.5.0"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -24,11 +25,15 @@ STATUSES = ["empty", "ideas", "picked", "writing", "draft_ready", "text_approved
 AFTER_WRITING = STATUSES[4:]
 FUNNELS = ("top", "middle", "bottom")
 WEEK_STARTS = ("sun", "mon", "sat")
-TEXT_MAX = 2000
+TEXT_MAX = 3000  # what LinkedIn takes in one post
 STALE_MINUTES = 45
 
 # Action type -> the fields it may carry besides "type" and the optional "week".
 ACTIONS: dict[str, tuple[str, ...]] = {
+    "save_idea": ("day", "text"), "restore": ("key",), "revise_story": ("idea_id", "text"),
+    "save_note": ("idea_id", "text"), "choose_format": ("idea_id", "text"),
+    "refresh_stories": ("day",), "prepare_day": ("day", "idea_id"),
+    "fix_post": ("day", "idea_id"),
     "pick": ("day", "idea_id"), "unpick": ("day",), "move": ("idea_id", "to_day"), "own_idea": ("day", "text"),
     "answer": ("idea_id", "text"), "change_idea": ("idea_id", "text"), "more_ideas": ("day",),
     "pick_recommended": (), "put_back": ("index",), "set_days": ("days", "week_start"), "radar_ok": (),
@@ -39,7 +44,8 @@ ACTIONS: dict[str, tuple[str, ...]] = {
 EVENT_KINDS = ("plan_week", "more_ideas", "change_idea", "write_drafts", "page_says", "link_folder")
 SETTINGS_ACTIONS = ("set_days", "radar_ok")
 IDEA_TEXT = ("hook", "why", "why_now", "you_add", "from", "source_url", "format", "funnel", "needs", "answer",
-             "moved_from", "changed")
+             "moved_from", "changed", "story", "source_date", "locator", "alt_hook", "hook_reason",
+             "first_comment", "visual_brief", "private_note", "author_edit", "format_edit", "digest_ref", "topic", "optional_note")
 IDEA_FIELDS = ("id",) + IDEA_TEXT + ("state", "recommended", "own")
 
 
@@ -55,7 +61,74 @@ def default_settings() -> dict:
 
 # ---------- dates ----------
 
-def _date(text: str) -> dt.date:
+def unanswered(*parts: str) -> bool:
+    """A private question may be displayed alongside a draft, never inside finished copy."""
+    return any(re.search(r"\[\s*(?:ask\s+(?!(?:for|about|if|whether|an?|the|your)\b)\w+|needs?\s+from\s+you|[aà]\s+confirmer|confirm|tbd|todo|insert|add\s+(?:the\s+)?(?:links?|url|source)|placeholder)\b", part or "", re.I)
+               for part in parts)
+
+
+def words(value: str) -> str:
+    return " ".join(re.findall(r"\w+", value.casefold()))
+
+
+def private_passages(digest: str) -> list[str]:
+    warnings = []
+    for line in digest.splitlines():
+        if re.search(r"\[[aà] confirmer\]|confirm before posting|confidentiality:", line, re.I):
+            warnings.extend(words(q) for q in re.findall(r'["“]([^"”]+)["”]', line) if len(words(q).split()) >= 5)
+    return warnings
+
+
+def flagged(idea: dict, passages: list[str]) -> bool:
+    if not passages:
+        return False
+    copy_text = words(" ".join(idea.get(k, "") for k in ("hook", "story", "alt_hook", "first_comment", "visual_brief")))
+    return any(phrase in copy_text for phrase in passages)
+
+
+def check_stories(ideas: list[dict], digest: str, filename: str) -> None:
+    """Check the fresh writer response only. Never rewrite a saved opening or an author's edit."""
+    source = words(digest)
+    warnings = private_passages(digest)
+    bodies = []
+    seen = set()
+    for label, item in zip("ABC", ideas):
+        primary, alternate = item["hook"], item.get("alt_hook", "")
+        for opening in (primary, alternate):
+            normal = words(opening)
+            if not normal or normal in seen:
+                raise Refused(f"{label}: write a distinct opening and an alternative.")
+            if re.match(r"^[^.!?\n]*\?", opening) or re.match(
+                    r"^(?:most partners\b|in today s\b|here s the thing\b|after \d+ years i ve noticed\b)", normal):
+                raise Refused(f"{label}: open on a specific decision or cost. Avoid questions and stock phrases.")
+            if unanswered(opening):
+                raise Refused(f"{label}: resolve the placeholder in the opening.")
+            seen.add(normal)
+            first = words(opening.strip().splitlines()[0])
+            if any(len(part.split()) >= 6 and part in source for part in (first, normal)):
+                raise Refused(f"{label}: this opening repeats Radar. Use a consequence from the finished story.")
+        optional = item.get("optional_note", "")
+        if re.search(r"\b(?:check|confirm|verify)\b.{0,45}\b(?:wording|permission|consent|quote|attribution)\b|before (?:posting|publishing)", optional, re.I):
+            raise Refused(f"{label}: keep unverified quotes and permissions out of the story. Remove them or ask in needs.")
+        if not item.get("hook_reason", "").strip():
+            raise Refused(f"{label}: explain what the reader learns in the opening and the next line.")
+        if filename and item.get("digest_ref") != filename:
+            raise Refused(f"{label}: name the current Radar file exactly in digest_ref: {filename}.")
+        loc = words(item.get("locator", ""))
+        if not item.get("source_url", "").startswith(("http://", "https://")) and (len(loc.split()) < 2 or loc in ("your radar", "radar digest", "my notes", "own files")):
+            raise Refused(f"{label}: give the file and section or the source URL.")
+        if flagged(item, warnings):
+            raise Refused(f"{label}: Radar flags this passage for confirmation. Omit it or use a clearly hypothetical example.")
+        if unanswered(item.get("visual_brief", "")):
+            raise Refused(f"{label}: resolve the unfinished visual before saving.")
+        body = words(item.get("story", "")).split()
+        if body and any(SequenceMatcher(None, old, body, autojunk=False).ratio() >= .85 for old in bodies):
+            raise Refused(f"{label}: this repeats another story. Change the example and decision.")
+        if body:
+            bodies.append(body)
+
+
+def parse_date(text: str) -> dt.date:
     try:
         return dt.date.fromisoformat(str(text))
     except ValueError:
@@ -71,18 +144,18 @@ def week_shift(week_start: str) -> int:
 def monday_for(today: str, week_start: str, which: str = "this") -> str:
     """The Monday that names the week holding today ("this"), the one after ("next"), or a given Monday."""
     if which not in ("this", "next"):
-        d = _date(which)
+        d = parse_date(which)
         if d.weekday() != 0:
             raise Refused(f"{which} is not a Monday. A week is named by its Monday.")
         return d.isoformat()
-    d = _date(today) + dt.timedelta(week_shift(week_start))
+    d = parse_date(today) + dt.timedelta(week_shift(week_start))
     monday = d - dt.timedelta(d.weekday())
     return (monday + dt.timedelta(7 if which == "next" else 0)).isoformat()
 
 
 def day_date(monday: str, key: str, week_start: str) -> str:
     o, s = KEYS.index(key), KEYS.index(week_start)
-    return (_date(monday) + dt.timedelta(o - (7 if s > 0 and o >= s else 0))).isoformat()
+    return (parse_date(monday) + dt.timedelta(o - (7 if s > 0 and o >= s else 0))).isoformat()
 
 
 def day_order(week_start: str) -> list[str]:
@@ -118,6 +191,11 @@ def clean_idea(raw: object, where: str) -> dict:
         if len(v) > TEXT_MAX:
             raise Refused(f"{where}: \"{f}\" is longer than {TEXT_MAX:,} characters.")
         idea[f] = v
+    if idea["source_date"]:
+        try:
+            dt.date.fromisoformat(idea["source_date"])
+        except ValueError:
+            raise Refused(f"{where}: source_date must be an ISO date.")
     if not idea["hook"].strip():
         raise Refused(f"{where}: an idea needs a hook.")
     if idea["funnel"] not in FUNNELS + ("",):
@@ -212,7 +290,8 @@ def check_action(action: object) -> dict:
     kind = action["type"]
     if kind not in ACTIONS:
         raise Refused(f"The board does not know the action \"{kind}\". Reload the page.")
-    unknown = sorted(set(action) - {"type", "week"} - set(ACTIONS[kind]))
+    optional = {"revise_story": {"original", "review_key"}, "save_idea": {"first_comment"}}.get(kind, set())
+    unknown = sorted(set(action) - {"type", "week"} - set(ACTIONS[kind]) - optional)
     if unknown:
         raise Refused(f"The action \"{kind}\" has no field \"{unknown[0]}\". Reload the page.")
     missing = [f for f in ACTIONS[kind] if f not in action and f != "week"]
@@ -230,13 +309,89 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
     kind = a["type"]
     days_on = [d for d in b["days"] if shown is None or d["key"] in shown]
 
-    if kind == "pick":
+    if kind in ("save_idea", "refresh_stories", "prepare_day", "fix_post"):
+        day = _day(b, a["day"])
+        if kind != "save_idea":  # an idea of his own joins the day and leaves the post being written alone
+            _not_writing(day)
+        if day["status"] == "posted":
+            raise Refused("This post is already marked as posted.")
+        if kind == "save_idea":
+            text = _text(a, "your idea")
+            title, _, story = text.partition("\n")
+            idea = clean_idea({"hook": title, "story": story, "from": "Your idea", "own": True,
+                               "first_comment": a.get("first_comment", ""), "id": _next_id(b, day["key"])}, "Your idea")
+            day["ideas"].append(idea)
+            _settle(day)
+            _journal(b, now, "own idea", day["key"], idea["id"], text)
+        elif kind == "prepare_day":
+            chosen = pick_of(day)
+            if chosen is None or chosen["id"] != a["idea_id"] or day["status"] != "picked":
+                raise Refused("The pick has changed. Check this day again.")
+            if unanswered(chosen["hook"], chosen.get("story"), chosen.get("first_comment")):
+                raise Refused("Resolve the question in this draft before preparing the post.")
+            if chosen.get("needs") and not chosen.get("answer"):
+                raise Refused("Answer the question on this story before preparing the post.")
+            _journal(b, now, "asked for the drafts", text=day["key"])
+        elif kind == "fix_post":
+            chosen = pick_of(day)
+            if chosen is None or chosen["id"] != a["idea_id"] or not day["post_dir"]:
+                raise Refused("The pick has changed. Check this day again.")
+            _journal(b, now, "asked Claude to fix the post", day["key"], chosen["id"])
+        else:
+            _journal(b, now, "asked for three readable stories", day["key"])
+
+    elif kind in ("revise_story", "save_note", "choose_format"):
+        day, idea = _find(b, a["idea_id"])
+        _not_writing(day)
+        if day["status"] == "posted":
+            raise Refused("This post is already marked as posted.")
+        text = _text(a, "your changes")
+        if kind == "revise_story":
+            current = idea["hook"] + ("\n" + idea["story"] if idea.get("story") else "")
+            if "original" in a and a["original"] != current:
+                raise Refused("This story changed while you were editing. Copy your edits before reloading.")
+            title, _, body = text.partition("\n")
+            if not title.strip():
+                raise Refused("Put the opening line first.")
+            remember(b, day, idea, "Before edit")
+            idea.update(hook=title, story=body, author_edit="yes")
+        elif kind == "save_note":
+            if day["post_dir"] and idea["state"] == "picked":
+                remember(b, day, idea, "Before note")
+            idea["private_note"] = text
+        else:
+            if text not in ("carousel", "infographic", "post", "text"):
+                raise Refused("Choose text only, an image, a carousel or an infographic.")
+            if day["post_dir"] and idea["state"] == "picked":
+                remember(b, day, idea, "Before format change")
+            idea["format"] = text
+            idea["format_edit"] = "yes"
+        if idea["state"] == "picked":
+            _back_to_picked(day)
+        _journal(b, now, kind, day["key"], idea["id"])
+
+    elif kind == "restore":
+        row = next((r for r in b.get("history", []) if r.get("key") and r["key"] == a["key"]), None)
+        if row is None:
+            raise Refused("That version is no longer in Saved stories. Reload the page.")
+        day = _day(b, row["day"])
+        if not any(same_story(i, row["idea"]) for i in day["ideas"]):
+            idea = copy.deepcopy(row["idea"])
+            idea.update(id=_next_id(b, day["key"]), state="open", recommended=False, moved_from="")
+            day["ideas"].append(idea)
+            _settle(day)
+            _journal(b, now, "restored", day["key"], idea["id"], idea["hook"])
+
+    elif kind == "pick":
         day = _day(b, a["day"])
         _not_writing(day)
         idea = next((i for i in day["ideas"] if i["id"] == a["idea_id"]), None)
         if idea is None:
             raise Refused(f"That idea is not on {NAMES[day['key']]} any more. Reload the page.")
         if idea["state"] != "picked":
+            previous = pick_of(day)
+            if previous:
+                remember(b, day, previous, "Previous pick")
             for i in day["ideas"]:
                 i["state"] = "open"
             idea["state"] = "picked"
@@ -249,6 +404,7 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
         idea = pick_of(day)
         if idea is None:
             raise Refused(f"Nothing is picked on {NAMES[day['key']]}.")
+        remember(b, day, idea, "Pick removed")
         idea["state"] = "open"
         _settle(day)
         _journal(b, now, "pick removed", day["key"], idea["id"], idea["hook"])
@@ -379,9 +535,83 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
     return b
 
 
+def swap_picks(board: dict, key: str, other: dict, dest: str, idea_id: str, partner_id: str, now: str):
+    """Swap exactly the two visible picks, preserving the unchosen cards on both days."""
+    left = copy.deepcopy(board)
+    right = left if board is other else copy.deepcopy(other)
+    a, b = _day(left, key), _day(right, dest)
+    x, y = pick_of(a), pick_of(b)
+    if a is b or not x or not y or x["id"] != idea_id or y["id"] != partner_id:
+        raise Refused("The picks changed. Check both dates before swapping.")
+    for day in (a, b):
+        _not_writing(day)
+        if day["status"] == "posted":
+            raise Refused("An already posted story must stay on its original date.")
+    if left is not right:
+        x["id"], y["id"] = _next_id(right, dest), _next_id(left, key)
+    x["moved_from"], y["moved_from"] = key, dest
+    a["ideas"][a["ideas"].index(x)], b["ideas"][b["ideas"].index(y)] = y, x
+    for field in ("status", "post_dir", "note"):
+        a[field], b[field] = b[field], a[field]
+    for changed, day, pick in ((left, key, y), (right, dest, x)):
+        changed.update(saved_at=now, version=VERSION)
+        _journal(changed, now, "swapped", day, pick["id"])
+    return left, right
+
+
+def move_between(board: dict, key: str, other: dict, dest: str, idea_id: str, now: str) -> tuple[dict, dict]:
+    src, dst = _day(board, key), _day(other, dest)
+    pick = pick_of(src)
+    if not pick or pick["id"] != idea_id or pick_of(dst) or src["status"] == "posted":
+        raise Refused("Choose a current pick and a day without a pick.")
+    _not_writing(src)
+    _not_writing(dst)
+    if board is other:
+        moved = apply(board, {"type": "move", "idea_id": idea_id, "to_day": dest}, now)
+        return moved, moved
+    left, right = copy.deepcopy(board), copy.deepcopy(other)
+    a, b = _day(left, key), _day(right, dest)
+    idea = a["ideas"].pop(a["ideas"].index(pick))
+    idea.update(id=_next_id(right, dest), moved_from=key)
+    b["ideas"].insert(0, idea)
+    b.update(status=a["status"], post_dir=a["post_dir"], note=a["note"])
+    _settle(a)
+    for changed in (left, right):
+        changed.update(saved_at=now, version=VERSION)
+    _journal(left, now, "moved out", key, idea_id, right["week"])
+    _journal(right, now, "moved in", dest, idea["id"], left["week"])
+    return left, right
+
+
+def remember(board: dict, day: dict, idea: dict, label: str) -> None:
+    history = board.setdefault("history", [])
+    history.append({"day": day["key"], "idea": copy.deepcopy(idea), "label": label, "status": day["status"], "note": day.get("note", ""),
+                    "post_dir": day.get("post_dir") if idea["state"] == "picked" else None})
+    del history[:-100]
+
+
+def same_story(one: dict, two: dict) -> bool:
+    """The same words, notes and format. Where a card stands on the board does not count."""
+    place = ("id", "state", "recommended", "moved_from")
+    return {k: v for k, v in one.items() if k not in place} == {k: v for k, v in two.items() if k not in place}
+
+
+def bring_back(board: dict, key: str, intact) -> None:
+    """A story picked again, unchanged since its post was written, gets that post back instead of a new writing job.
+    intact(row) says whether the post folder still holds the post that was saved with that version."""
+    day = _day(board, key)
+    idea = pick_of(day)
+    if not idea or day["status"] != "picked":
+        return
+    for row in reversed(board.get("history", [])):
+        if row["day"] == key and row.get("post_dir") and row.get("status") in AFTER_WRITING and same_story(row["idea"], idea) and intact(row):
+            day["status"], day["post_dir"], day["note"] = row["status"], row["post_dir"], row.get("note", "")
+            return
+
+
 def _set_aside(board: dict, day: dict) -> None:
     """Ideas he did not pick and did not write leave the day; they stay in the list under the board."""
-    keep = [i for i in day["ideas"] if i["state"] == "picked" or i["own"]]
+    keep = [i for i in day["ideas"] if i["state"] == "picked" or i["own"] or i.get("author_edit") or i.get("format_edit") or i.get("private_note") or i.get("answer")]
     for i in day["ideas"]:
         if i not in keep:
             board["not_picked"].append({"day": day["key"], "idea": i})
@@ -406,7 +636,7 @@ def apply_settings(settings: dict, action: dict, today: str = "") -> dict:
         s["days"] = {k: a["days"][k] for k in KEYS}
         s["week_start"] = a["week_start"]
     elif a["type"] == "radar_ok":
-        s["radar_ok_until"] = (_date(today) + dt.timedelta(7)).isoformat() if today else ""
+        s["radar_ok_until"] = (parse_date(today) + dt.timedelta(7)).isoformat() if today else ""
     return s
 
 
@@ -427,7 +657,7 @@ def clean_settings(raw: object) -> dict:
 
 # ---------- Claude's way in ----------
 
-def put_ideas(board: dict, batch: object, now: str = "") -> dict:
+def put_ideas(board: dict, batch: object, now: str = "", refresh: frozenset[str] = frozenset()) -> dict:
     """An IdeasBatch, checked whole. An idea whose id is already on the board replaces that idea where it is
     (that is how "change this idea" is answered). Otherwise the day's unpicked ideas are set aside and the
     new ones take their place."""
@@ -452,11 +682,35 @@ def put_ideas(board: dict, batch: object, now: str = "") -> dict:
         if day["status"] == "writing":
             raise Refused(f"{key}: Claude is writing {NAMES[key]} now; its ideas cannot change.")
         cleaned = [clean_idea(raw, f"{key}, idea {n + 1}") for n, raw in enumerate(ideas)]
+        if day["status"] == "posted":
+            raise Refused("This post is already marked as posted.")
+        if key in refresh:
+            if len(cleaned) != 3 or len({i["hook"].strip().casefold() for i in cleaned}) != 3:
+                raise Refused("Give three distinct stories for this date.")
+            bodies = [" ".join(i["story"].casefold().split()) for i in cleaned if i["story"].strip()]
+            if len(bodies) != len(set(bodies)):
+                raise Refused("Each story needs its own text, not just a different opening.")
+            for idea in cleaned:
+                if unanswered(idea["hook"], idea["story"], idea["first_comment"]):
+                    raise Refused("Leave the question in needs and keep it out of the story.")
+                if len(idea["story"]) + len(idea["hook"]) + 1 > TEXT_MAX:
+                    raise Refused("The opening and story must fit in the editor.")
+                if len(idea["story"].strip()) < 100 and not idea["needs"].strip():
+                    raise Refused("Write the story before asking for a pick, or flag the missing detail.")
+                if not idea["from"].strip() or not (idea["source_url"].startswith(("https://", "http://")) or idea["locator"].strip()):
+                    raise Refused("Name the source and give its URL or exact location.")
+                # A refreshed suggestion must never act like an edit to a saved pick.
+                idea["id"] = ""
+                idea["author_edit"] = idea["format_edit"] = idea["private_note"] = idea["answer"] = ""
         on_board = {i["id"]: (d, i) for d in b["days"] for i in d["ideas"]}
         fresh = [i for i in cleaned if not (i["id"] and i["id"] in on_board)]
         for i in cleaned:
             if i["id"] and i["id"] in on_board:
                 home, old = on_board[i["id"]]
+                if home["key"] != key:
+                    raise Refused("That idea belongs to a different day.")
+                if old.get("author_edit") or old.get("format_edit") or old.get("private_note"):
+                    raise Refused("Preserve the author’s version. Add a new idea without an id.")
                 i["state"], i["own"], i["moved_from"] = old["state"], old["own"], old["moved_from"]
                 i["answer"] = i["answer"] or old["answer"]
                 home["ideas"][home["ideas"].index(old)] = i
@@ -488,6 +742,11 @@ def set_status(board: dict, day_key: str, status: str, post_dir: str | None = No
     day = _day(b, day_key)
     if status not in ("empty", "ideas") and pick_of(day) is None:
         raise Refused(f"{NAMES[day['key']]} has no picked idea, so it cannot be \"{status}\".")
+    if status == "ready":
+        chosen = pick_of(day)
+        if ((chosen.get("needs") and not chosen.get("answer")) or
+                unanswered(chosen["hook"], chosen.get("story"), chosen.get("first_comment"))):
+            raise Refused("Resolve the question in this draft before marking it ready.")
     if post_dir is not None:
         parts = post_dir.replace("\\", "/").strip("/").split("/")
         if parts[0] != "posts" or len(parts) < 2 or any(p in ("", ".", "..") for p in parts):

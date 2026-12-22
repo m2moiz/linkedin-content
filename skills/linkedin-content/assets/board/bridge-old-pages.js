@@ -6,7 +6,7 @@
   var find = function (s) { var m = /[?&]t=([^&#]+)/.exec(s || ''); return m ? m[1] : ''; };
   var T = find(me && me.src) || find(location.search);
   var page = (me && me.getAttribute('data-page')) || decodeURIComponent(location.pathname.replace(/^\/page\//, ''));
-  var home = '/?t=' + T;
+  var home = '/?tools=1&t=' + T;
 
   var send = function (text) {
     return fetch('/say?t=' + T, {
@@ -63,16 +63,26 @@
         return q.left < s[0] + w + 4 && q.right > s[0] - 4 && q.top < s[1] + h + 4 && q.bottom > s[1] - 4;
       });
     };
-    var p = spots.filter(free)[0] || [x, cl(r.top - h - 2, 8, innerHeight - h - 8)];
+    var p = spots.find(free);
+    if (!p) { ch.style.display = 'none'; return; }
     ch.style.left = p[0] + 'px';
     ch.style.top = p[1] + 'px';
   }
   var chipWatched = false;
   function watchChip() {
     var pc = window.PC;
-    if (chipWatched || !pc || typeof pc.hover !== 'function' || typeof pc.place === 'function') return;
+    if (chipWatched || !pc || typeof pc.hover !== 'function') return;
     chipWatched = true;
-    /* Added after the page's own listener, so it runs after the page has put the chip in its old place. */
+    // The chip is fixed to the viewport. A scroll can put the next draft's
+    // hook buttons underneath it without producing another pointer event.
+    function dismissChip() {
+      var ch = document.getElementById('pc-chip');
+      if (ch) ch.style.display = 'none';
+      pc.cur = null;
+    }
+    document.addEventListener('scroll', dismissChip, true);
+    window.addEventListener('resize', dismissChip);
+    /* Run after the page's own placement, including on earlier releases. */
     document.addEventListener('mouseover', function () {
       var now = window.PC, ch = document.getElementById('pc-chip');
       if (!now || !now.cur || !ch || ch.style.display === 'none') return;
@@ -85,6 +95,59 @@
 
   /* The other pages of the same post, and files of his the page points at, open through the board. */
   var dir = page.indexOf('/') > 0 ? page.slice(0, page.lastIndexOf('/')) : '';
+  // Capture before the older inline handlers, even if a tab has been open through a rewrite.
+  // This route returns one boolean. A post page never receives the board token or another post's files.
+  if (/^posts\/.+\/ready(?:-\d+)?\.html$/.test(page)) {
+    var version = me.getAttribute('data-version') || '';
+    var checkUrl = '/copy-status?page=' + encodeURIComponent(page) + '&version=' + version + '&t=' + T;
+    function currentCopy() {
+      return fetch(checkUrl, {cache: 'no-store'}).then(function (r) {
+        if (!r.ok) throw Error();
+        return r.json();
+      }).then(function (j) { return j.current === true; }).catch(function () { return false; });
+    }
+    var badge = document.querySelector('.tile-now .tile-badge');
+    var sub = document.querySelector('.sheet > p.sub');
+    var posted = document.querySelector('.pk [data-c="after you post"]');
+    var title = document.querySelector('h1');
+    var originalTitle = title && title.textContent;
+    var originalSub = sub && sub.textContent;
+    var checkNumber = 0;
+    function showReviewState(ok) {
+      if (badge) badge.textContent = ok ? 'ready' : 'in review';
+      if (posted) posted.style.display = ok ? '' : 'none';
+      if (title) title.textContent = ok ? originalTitle : originalTitle.replace(/ready to post|finished post/i, 'in review');
+      if (sub && document.querySelector('.pk .box .copy-src')) {
+        sub.textContent = ok ? originalSub : 'Check the latest version on the board before copying.';
+      }
+      document.querySelectorAll('.pk .box .copy-btn').forEach(function (b) {
+        if (!b.closest('.box').querySelector('.copy-src')) return;
+        if (!b.hasAttribute('data-original-label')) b.setAttribute('data-original-label', b.textContent);
+        b.disabled = !ok;
+        b.textContent = ok ? b.getAttribute('data-original-label') : 'Review the latest version';
+      });
+    }
+    function refreshCopy() {
+      var request = ++checkNumber;
+      currentCopy().then(function (ok) { if (request === checkNumber) showReviewState(ok); });
+    }
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('.pk .box .copy-btn');
+      var src = b && b.closest('.box').querySelector('.copy-src');
+      if (!src) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      currentCopy().then(function (ok) {
+        if (!ok) { ++checkNumber; showReviewState(false); return; }
+        navigator.clipboard.writeText(src.textContent).then(function () {
+          b.textContent = 'Copied';
+        }, function () { b.textContent = 'Copy unavailable'; });
+      });
+    }, true);
+    refreshCopy();
+    window.addEventListener('focus', refreshCopy);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshCopy(); });
+  }
   var STEPS = [[/^drafts/i, 'pick-text.html'], [/^refining/i, 'refining.html'], [/^visual assets/i, 'pick-visual.html'], [/^finished/i, 'ready.html']];
   /* A changed page is written under a new name (ready-2.html, ready-3.html), so a stage leads to the newest
      page of its kind. The stage he is on never becomes a link. */

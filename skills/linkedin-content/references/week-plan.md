@@ -4,6 +4,8 @@ With the week board open, the whole week is planned in one pass and saved to the
 
 "Plan next week", "plan this week", "plan the rest of the week". Once per week, when he asks. Target: ten minutes of his time, one day on screen at a time.
 
+For the week board use sections 1 and 2 for research and story quality. Follow `references/board.md` for dates, picking and saving. The direction page and one-day sequence below apply only to the older standalone pages.
+
 ## 0. Which days
 
 Work out the days from today's date, never by hand: run `python3 <skill>/scripts/week_days.py --folder <LinkedIn folder>` and use its labels and dates as they are. Whatever day he starts on, the plan fits it:
@@ -20,7 +22,7 @@ Work out the days from today's date, never by hand: run `python3 <skill>/scripts
 
 Read in this order, and only this much:
 
-1. `radar/`: the newest `digest_linkedin_radar_*.md`. Page 1 (his own posts' results, the fortnight table), then Part 2 for the target week only, then the Part 1 tables (1A, 1B, patterns), not the per-post analyses. Do not read LinkedIn.
+1. `radar/`: the newest digest returned by the calendar, including a Word file beside the project. Page 1 (his own posts' results, the fortnight table), then Part 2 for the target week only, then the Part 1 tables (1A, 1B, patterns), not the per-post analyses. Do not read LinkedIn.
    - More than 10 days old: say so at the top, and make "Run my Radar first" the first option of the question under the direction page, before "Go". If he chooses it, stop; "plan next week" after his new digest starts again.
    - Plan window does not reach the target week (the digest plans a fortnight; the week he asks for may be after it): say so in one line, then build from the digest's unposted ideas, its Part 1 signals and his files. Never from guesses about what happened since.
 2. `inbox/`: every file not yet named in a week file. His own material comes first: he said he "almost always went with idea I pushed forward", and asked to get "drastically better at using recent news".
@@ -54,18 +56,16 @@ Three ideas for the day on its pick page (`weeks/<monday>/pick-mon.html` and so 
 
 Chat: "Monday's three ideas are in weeks/2026-11-09/pick-mon.html. Pick 1, 2 or 3, or say another three." One day per message. After his pick, journal it, update the week file, then write the next day's page at once. Do not show two days in one message unless he asks ("show me the whole week").
 
-- "Another three": ask one question first ("wrong angle, wrong topic, too close to last week, or just not it?"), journal his answer, then three new ideas for that day. After the second round, ask him what he wants the day to be about.
+- "Another three" means three fresh angles. Use any reason he volunteered. Record the rejected set for this date. Preserve his selection until he changes it. Never require an explanation. When evidence runs out, keep the strongest supported draft and tell him briefly.
 - "Swap Wednesday and Friday": do it, no questions.
 - He may give his own idea for a day. It wins, and goes in the file as `source: his own`.
 - He may stop after any day. The week file holds what is picked so far; "plan next week" later resumes at the first day without a pick.
 
 Journal every pick and every remark (`references/learn.md`, form).
 
-### Story questions, once per week
+### Optional personal stories
 
-After the last day's pick, before "next post": one message with one question per picked day that `facts.md` holds no scene or receipt for. Each question asks for one thing only he can supply, tied to that day's idea, and answerable in a line or two: "Tuesday is SAP's AI fund. When you ran partner programmes, what did the partners who got funding first do differently?" Ask them on one page (`weeks/<monday>/stories.html`, a `form`: one `long` field per day, `prefix` "My stories for this week:", `later` "skip the stories"), not in the chat. Offer "skip" for each, and say plainly why: drafts without a scene of his stay around 7 of 10 on topic and shareability.
-
-His answers go into `facts.md` under its "in session" section (the `## From …, in session` heading) with the date and his words, and `journal.md`. The writer uses them for those days. Asking once per week, in one go, is the point: it is how a story reaches every post without a stop in the middle of each one. A day he skipped is written without a scene; never invent one.
+Use a documented scene when it earns its place. When no scene fits, use an observation from his files or a clearly labelled example. Never require a story for each date. Preserve any story he volunteers in the dated journal. A private or unconfirmed detail stays out of the copy. Only a locked factual assertion can require an answer during automatic preparation.
 
 ## 5. The week file
 

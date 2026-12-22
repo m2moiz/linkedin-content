@@ -57,8 +57,8 @@ def status(folder: Path, today: dt.date) -> dict:
                       else "I read your guidance folders. Tell me if other folders hold notes I should read (coaching, client stories, talks).",
                       "Which other folders should I read before I plan and write? Name each one and what it holds, or say none.",
                       "settings.md, Reference folders"))
-    items.append(item("granola", BETTER, "done" if cfg["granola"] in ("connected", "no") else "ask",
-                      {"connected": "Granola is connected: I search your meetings for stories and coaching notes.",
+    items.append(item("granola", BETTER, "done" if cfg["granola"] == "no" else "ask",
+                      {"connected": "Granola is configured. Check access with a read before using meeting notes.",
                        "no": "You chose not to connect Granola."}.get(cfg["granola"],
                       "Granola is not connected yet. With it I can find stories and coaching notes in your meetings."),
                       "Connect Granola? In Claude: Customize, Connectors, Granola, Connect. Then say done, or say no.",
@@ -113,7 +113,7 @@ def status(folder: Path, today: dt.date) -> dict:
                       "What can a reader ask you for today, and is each one available now? (the 2027 Planning Sprint, the 14-criteria scorecard, a call)",
                       "facts.md, Offers"))
     notes = [p for p in (folder / "guidance" / "granola").glob("*") if p.name != "README.md"] if (folder / "guidance" / "granola").exists() else []
-    items.append(item("coaching", BETTER, "done" if notes or cfg["granola"] == "connected" else "ask",
+    items.append(item("coaching", BETTER, "done" if notes else "ask",
                       f"{len(notes)} newer coaching notes in guidance/granola." if notes
                       else "Your newer Granola coaching notes are not in yet; the skill follows your September and October course notes.",
                       "Export your latest coaching notes from Granola into guidance/granola (one file per session, date first), then say done.",

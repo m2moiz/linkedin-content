@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Put everything a writer, a critic or a fact checker reads about him into one file for one post.
 
-Usage: bundle.py <LinkedIn folder> <post folder>
+Usage: bundle.py <LinkedIn folder> <post folder> [topic or day]
 
 Writes <post folder>/context.md: his rules, voice, pillars, facts, scorecard, gotchas, lessons, brand, his hook
 notes, the last lines of his journal, and the skill's method for writing and for critique. Each helper reads this
@@ -13,10 +13,11 @@ from __future__ import annotations
 import his_text
 import datetime as dt
 import sys
+from preferences import corrections, lesson
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
-HIS = ["rules.md", "voice.md", "pillars.md", "facts.md", "scorecard.md", "gotchas.md", "lessons.md", "brand.md", "guidance/hooks.md"]
+HIS = ["rules.md", "voice.md", "pillars.md", "facts.md", "scorecard.md", "gotchas.md", "lessons.md", "brand.md", "guidance/hooks.md", "guidance/writing.md"]
 METHOD = ["references/writing.md", "references/critique.md"]
 JOURNAL_LINES = 20
 LIMIT = 60_000  # characters of one file; a longer one is cut and says so
@@ -36,9 +37,14 @@ def part(title: str, path: Path, tail: int = 0) -> str:
     return f"## {title} (as of {when})\n\n{text.rstrip()}{cut}\n"
 
 
-def build(folder: Path) -> str:
+def build(folder: Path, topic: str = "") -> str:
     out = ["# Everything about him for this post, in one file",
            "Read this once. Do not open the files it holds again: they are all here, as they were when it was written.", ""]
+    out.append("## Relevant corrections\nApply the editing lesson only. Never reuse names, numbers, lines or incidents from these examples as evidence.")
+    for path in corrections(folder, topic):
+        change = lesson(his_text.read(path))
+        if change["change_and_reason"]:
+            out.append(path.relative_to(folder).as_posix() + "\n" + change["change_and_reason"])
     for name in HIS:
         out.append(part(f"His {name}", folder / name))
     out.append(part(f"His journal.md, last {JOURNAL_LINES} lines", folder / "journal.md", JOURNAL_LINES))
@@ -48,7 +54,7 @@ def build(folder: Path) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         print(__doc__.strip())
         return 2
     folder, post = Path(argv[1]), Path(argv[2])
@@ -56,9 +62,9 @@ def main(argv: list[str]) -> int:
         print(f"Not a LinkedIn folder (no LINKEDIN.md): {folder}")
         return 2
     post.mkdir(parents=True, exist_ok=True)
-    text = build(folder)
+    text = build(folder, argv[3] if len(argv) == 4 else post.name)
     (post / "context.md").write_text(text, encoding="utf-8")
-    print(f"context.md written: {len(text) // 1024} KB, {len(HIS) + 1 + len(METHOD)} files in one")
+    print(f"context.md written: {len(text) // 1024} KB")
     return 0
 
 

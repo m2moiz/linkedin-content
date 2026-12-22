@@ -18,6 +18,7 @@ Codes: no-at-sign, named-person, source-without-first-comment, ai-words, no-crit
 """
 
 import his_text
+from board_state import unanswered
 import argparse
 import json
 import re
@@ -76,6 +77,9 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
     facts_used = his_text.read((post_dir / "facts-used.md")) if (post_dir / "facts-used.md").exists() else ""
     consent, allowed = load_people(folder)
 
+    if unanswered(post, comment):
+        fails.append("fail unanswered: resolve the open question before finishing this post")
+
     if "@" in post:
         fails.append("fail no-at-sign: a pasted @ never becomes a tag; write the plain name and list the tag in notes.md")
 
@@ -106,6 +110,10 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
 
     for m in SOURCE_NAMES.finditer(post):
         src = m.group(1)
+        # In "a typical SAP VAR earns ..." SAP describes the business.
+        # The independent claim check still requires proof of the number.
+        if src == "SAP" and re.match(r"\s+(?:VARs?|partners?)\s+(?:earn|generate|derive)s?\b", post[m.end(1):], re.I):
+            continue
         if src.lower() not in comment.lower() or not comment_has_url:
             fails.append(f"fail source-without-first-comment: '{src}' is cited with a number but first-comment.txt has no {src} link (R11)")
             break
@@ -143,7 +151,38 @@ def check(post_dir: Path, folder: Path) -> tuple[list[str], list[str]]:
     return fails, warns
 
 
-OK_VERDICTS = ("found", "own file", "ask him")
+OK_VERDICTS = ("found", "own file")
+
+
+def requires_confirmation(claim: dict) -> bool:
+    """A suggested headline is not an author record. An open request overrides a positive label."""
+    if claim.get("verdict") == "ask him":
+        return True
+    source = str(claim.get("source") or "")
+    if claim.get("verdict") == "own file":
+        if re.search(r"(?i)\b(?:radar\b|digest_linkedin_radar_)", source):
+            return True
+        # Advice can stand on its own. The copy being checked cannot prove a factual premise.
+        if re.search(
+            r"(?i)\b(?:post[.]txt|first-comment[.]txt|edit[.]json|claims[.]json|drafts[.]json)\b"
+            r"|^\s*(?:(?:this|the|current) )?(?:caption|draft|post|first comment)\b", source
+        ):
+            return True
+    note = str(claim.get("note") or "")
+    # A positive label cannot waive a reservation in the reviewer's own explanation.
+    if re.search(
+        r"\b(?:stronger|broader|more absolute|more certain|more specific) than (?:the |his |her |our )?"
+        r"(?:record|line|source|quote|evidence|file|passage|documented|original)\b"
+        r"|\b(?:overstates|goes beyond|exceeds) (?:what |the |his )?(?:record|source|evidence|quote|files?)\b"
+        r"|\b(?:does not|doesn['’]t|cannot|can't) (?:fully |directly )?(?:support|establish|substantiate) "
+        r"(?:this|the claim|that claim|the attribution)\b", note, re.I
+    ):
+        return True
+    return bool(re.search(
+        r"\b(?:(?:he|she|they|the author|you|(?-i:(?!Readers?\b|Partners?\b|Clients?\b|This\b|It\b|That\b)[A-Z][a-z]+)) (?:should|must|needs? to) (?:still )?(?:confirm|verify|approve)"
+        r"|(?:needs?|requires?|awaiting|pending) (?:his |author |the author's )?(?:confirmation|permission|approval)"
+        r"|ask (?:the )?\w+ to (?:confirm|verify|approve)|check the public source before citing)\b",
+        note, re.I))
 
 
 def _normal(s: str) -> str:
@@ -218,9 +257,11 @@ def check_reviews(post_dir: Path, post: str) -> tuple[list[str], list[str]]:
             warns.append(f"warn fact-check-stale: '{text[:50]}' is no longer in the post; have only the changed claims checked again "
                          "(check_post.py --stale-claims lists them)")
             continue
-        if verdict not in OK_VERDICTS:
+        if requires_confirmation(cl):
+            fails.append(f"fail confirmation: '{text[:50]}' needs the author's approval or removal before copying")
+        elif verdict not in OK_VERDICTS:
             fails.append(f"fail claim-unproven: '{text[:50]}' is '{verdict}' in its source; cut it, rewrite it to what the source says, or ask him")
-        elif verdict != "ask him" and not cl.get("quote"):
+        elif not cl.get("quote"):
             fails.append(f"fail claim-unproven: '{text[:50]}' has no quote copied from its source")
     return fails, warns
 

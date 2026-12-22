@@ -54,6 +54,8 @@ Spec (plain text everywhere; escaped here):
 from __future__ import annotations
 
 import his_text
+import post_review
+from board_state import unanswered
 import base64
 import difflib
 import html
@@ -533,7 +535,12 @@ def validate(spec: dict) -> None:
         check_claims("refining", ref["after"], ref.get("claims"), final=True)
         check_reviews("refining", ref.get("reviews"))
     if spec.get("package"):
-        check_claims("package", spec["package"]["post"], spec["package"].get("claims"), final=True)
+        package = spec["package"]
+        if unanswered(package["post"], package.get("first_comment", "")):
+            raise SpecError("package: resolve unanswered questions before copying the finished post")
+        if any(c.get("verdict") == "ask him" for c in package.get("claims") or [] if isinstance(c, dict)):
+            raise SpecError("package: the fact checker still has an unanswered question")
+        check_claims("package", package["post"], package.get("claims"), final=True)
         check_reviews("package", spec["package"].get("reviews"))
         fs = spec["package"].get("final_score")
         if fs is not None:
@@ -1029,10 +1036,10 @@ _COPY_BOX = ("var b=this,t=this.closest('.box').querySelector('.copy-src').textC
              "function(){});}")
 
 
-def _copy_box(title: str, text: str, label: str, meta: str = "", show: bool = True) -> str:
+def _copy_box(title: str, text: str, label: str, meta: str = "", show: bool = True, blocked: bool = False) -> str:
     """A box with a copy button; the text is shown, or kept hidden when it is already in the preview."""
     btn = el("button", "copy-btn", COPY_SVG + el("span", "lbl", esc(label)), f' type="button" onclick="{esc(_COPY_BOX)}"')
-    head = el("div", "box-head", el("h2", "box-title", esc(title)) + btn)
+    head = el("div", "box-head", el("h2", "box-title", esc(title)) + ("" if blocked else btn))
     src = el("div", "copy-src", esc(text)) if show else f'<div class="copy-src" hidden>{esc(text)}</div>'
     return el("section", "box", head + src + (el("p", "box-meta", esc(meta)) if meta else ""))
 
@@ -1347,6 +1354,9 @@ def render_package(pk: dict, author: dict) -> str:
     preview = li_post(author, pk["post"], pk.get("image", ""), "The image for this post", pages=pk.get("pages"),
                       doc_title=pk.get("doc_title", ""), claims=pk.get("claims"))
     side = _alert(pk.get("ask_you", ""), pk.get("ask_why", ""))
+    reason = pk.get("_hold") or post_review.package_problem(pk)
+    if reason and not pk.get("ask_you"):
+        side += el("section", "box", el("h2", "box-title", "In review") + el("p", "box-meta", esc(reason)))
     fs = pk.get("final_score")
     if fs:  # one more score before he posts, on the text and the visual together
         line = f"{_num(fs['text'])} out of 10 for the text"
@@ -1356,7 +1366,7 @@ def render_package(pk: dict, author: dict) -> str:
         if fs["text"] < fs["bar"] or (fs.get("visual_checks_total") and fs["visual_checks_passed"] < fs["visual_checks_total"]):
             line += " Under your bar: look at it once more before you post."
         side += el("section", "box", el("h2", "box-title", "Final score before you post") + el("p", "box-meta", esc(line)), ' data-c="the final score"')
-    side += _copy_box("The post", pk["post"], "Copy the post", f"{len(pk['post']):,} characters. The text is in the preview.", show=False)
+    side += _copy_box("The post", pk["post"], "Copy the post", f"{len(pk['post']):,} characters. The text is in the preview.", show=False, blocked=bool(reason))
     if pk.get("hooks"):  # the hook can still be swapped at the very end
         items = []
         for h in pk["hooks"]:
@@ -1366,7 +1376,7 @@ def render_package(pk: dict, author: dict) -> str:
                             + (el("p", "hk-meta", esc(meta)) if meta else ""), f' data-c="hook {esc(h["label"])}"'))
         side += el("section", "box", el("h2", "box-title", "Other hooks, until you post") + el("ul", "hk", "".join(items)), ' data-c="other hooks"')
     if pk.get("first_comment"):
-        side += _copy_box("First comment", pk["first_comment"], "Copy the comment")
+        side += _copy_box("First comment", pk["first_comment"], "Copy the comment", blocked=bool(reason))
     if pk.get("claims"):
         side += el("section", "box", el("h2", "box-title", "Where each claim comes from") + render_sources(pk["claims"]), ' data-c="the sources"')
     if pk.get("reviews"):
@@ -1377,7 +1387,7 @@ def render_package(pk: dict, author: dict) -> str:
     if pk.get("steps"):
         items = "".join(f"<li>{sentence(x)}</li>" for x in pk["steps"])
         side += el("section", "box", el("h2", "box-title", "How to post it") + el("ol", "steps-ol", items))
-    if pk.get("day"):  # after posting: the link, so the week knows it went out and the numbers can follow
+    if pk.get("day") and not reason:  # after posting: the link, so the week knows it went out and the numbers can follow
         posted = render_form({"prefix": f"I posted {pk['day']}:", "send": "I posted it",
                               "fields": [{"key": "link", "label": "Link to the post", "kind": "text", "hint": "Paste the post's link (optional)"},
                                          {"key": "when", "label": "When", "kind": "choice", "choices": ["Just now", "Earlier today"]}]})
@@ -1472,6 +1482,19 @@ def render_applied(spec: dict) -> str:
 
 def build_html(spec: dict) -> str:
     validate(spec)
+    if pk := spec.get("package"):
+        # A revision can reuse a previous page's rail and heading. Only its own review decides readiness.
+        held = pk.get("_hold") or post_review.package_problem(pk)
+        badge = "in review" if held else "ready"
+        spec = dict(spec, steps=[dict(step, badge=badge) if step.get("state") == "now" else step
+                                 for step in spec.get("steps", [])])
+        if held:
+            spec["title"] = re.sub(r"ready to post|finished post", "in review", spec["title"], flags=re.I)
+            spec["sub"] = "Review the current version before posting."
+        else:
+            title = re.sub(r"(?i)(?:held as a draft|held in review|in review)[.]?$", "", spec["title"])
+            spec["title"] = title.rstrip(" ·,") or "Ready to post"
+            spec["sub"] = f"Ready to post. Reviewed score {_num(pk['final_score']['text'])} out of 10."
     author = spec.get("author")
     out = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
            f"<title>{esc(spec['title'])}</title>",
@@ -1574,6 +1597,21 @@ def build_html(spec: dict) -> str:
     return "\n".join(out)
 
 
+def checked_html(spec: dict, directory: Path) -> tuple[str, str]:
+    stamp = issue = ""
+    if (pk := spec.get("package")) and (directory / "post.txt").is_file():
+        validate(spec)
+        issue = post_review.inspect(directory, pk) or post_review.checked_receipt(directory)
+        if issue:
+            pk["_hold"] = issue
+        else:
+            stamp = post_review.revision(directory)
+    page = build_html(spec)
+    if stamp:
+        page = page.replace("<head>", f"<head><!--linkedin-revision:{stamp}-->", 1)
+    return page, issue
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: pick_page.py <spec.json> <out.html>", file=sys.stderr)
@@ -1581,7 +1619,9 @@ def main(argv: list[str]) -> int:
     spec_path, out_path = Path(argv[1]), Path(argv[2])
     try:
         spec = json.loads(his_text.read(spec_path))
-        page = build_html(spec)
+        page, issue = checked_html(spec, out_path.parent)
+        if issue:
+            print("In review: " + issue)
     except (OSError, json.JSONDecodeError) as e:
         print(f"pick_page: cannot read spec: {e}", file=sys.stderr)
         return 1

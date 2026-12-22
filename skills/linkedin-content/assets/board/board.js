@@ -51,6 +51,7 @@ function jobName(j) {
   if (j.kind === 'plan_week') return 'Your week plan';
   if (j.kind === 'link_folder') return 'Linking a folder';
   if (j.kind === 'page_says') return 'Your note from a post page';
+  if (j.kind === 'fix_post') return day ? day + "'s post, one more time" : 'A post, one more time';
   return 'A job';
 }
 function ms(iso) { var t = Date.parse(iso); return isNaN(t) ? 0 : t; }
@@ -215,7 +216,7 @@ function panelHtml() {
       (waiting('link_folder') ? '<span class="no">Claude is asking you in the chat…</span>' : '<button class="b b-std" id="link-folder" data-a="linkfolder"' + (S.read_only ? ' disabled' : '') + '>Link a folder</button>') + '</li>';
     if (s.settings_md) {
       li += (s.linked || []).map(function (f) { return '<li><span><b>Linked folder</b> ' + esc(f.path) + (f.note ? ': ' + esc(f.note) : '') + '</span> ' + (f.found ? yes : no('not found')) + '</li>'; }).join('');
-      li += '<li><span><b>Your meeting notes</b> (Granola)</span> ' + (s.granola === 'connected' ? '<span class="yes">connected</span>' : no('not connected')) + '</li>';
+      li += '<li><span><b>Your meeting notes</b> (Granola)</span> ' + (s.granola === 'connected' ? '<span class="muted">configured, access unverified</span>' : no('not connected')) + '</li>';
     }
     return '<div class="panel" id="panel"><div class="grow"><h2>What Claude reads for your week</h2><ul class="srcs">' + li + '</ul></div>' + done('sources') + '</div>';
   }

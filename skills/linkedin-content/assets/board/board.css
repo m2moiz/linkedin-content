@@ -288,3 +288,5 @@ a.b{display:inline-flex;align-items:center;text-decoration:none;cursor:pointer}
 @container (max-width:1040px){.tab{padding:6px 10px}.tab small{display:none}}
 .srcs li{display:block}
 .srcs .yes,.srcs .no{margin-left:6px}
+
+.reader-link { display:inline-block; padding: 8px 16px; color:inherit; font-weight:600; }
