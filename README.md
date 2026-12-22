@@ -1,6 +1,6 @@
 # linkedin-content
 
-Version 3.5.0.
+Version 3.5.1.
 
 Say “Prepare my LinkedIn posts for next week.” Claude uses your files, keeps your picks and prepares one recommended post per date. Open Compare whenever you want alternatives. Try “Keep the opening and shorten the ending.” Say “Another three” for different angles. You can give a reason or skip it.
 

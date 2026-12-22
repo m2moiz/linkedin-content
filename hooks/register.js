@@ -3,7 +3,7 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '3.5.0'
+const VERSION = '3.5.1'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
@@ -451,6 +451,8 @@ function sideLines(ev) {
     'Say which step you are starting, in two to four plain words, each time you start one: ' +
     '"' + pythonName + '" ' + cli + ' step "' + folder + '" ' + ev.id + ' <words> (for example: reading your notes, three drafts, critic and fact check, fixes, visual, pages). ' +
     'For every script of the skill use this Python: "' + pythonName + '". On Windows "python3" may be a stub that does nothing. ' +
+    'If you start a helper and it ends without its answer reaching you, read the file you asked it to write and go on at once. ' +
+    'Never wait with sleep. Start the same helper again for the same text only when its file is missing. ' +
     'Do not run board_cli.py doing: other jobs share the board. Do this one job, then stop. Ask no question: nobody is watching this job.'
 }
 
@@ -463,7 +465,9 @@ function nameOf(ev) {
 async function spawnJob($, job) {
   if (canSpawn === false) return false
   try {
-    const input = { prompt: job.text + sideLines(job.ev), description: nameOf(job.ev), name: 'board-' + job.ev.id, model: MODEL[job.ev.kind] }
+    // No name here. Where Agent Teams is switched on, Claude Code makes an agent with a name a teammate, and refuses
+    // every report the helpers of a teammate send it: the writer then waits for answers that never come.
+    const input = { prompt: job.text + sideLines(job.ev), description: nameOf(job.ev), model: MODEL[job.ev.kind] }
     // A post is written by the writer the plugin ships (agents/writer.md); the other jobs by a general agent.
     if (job.ev.kind === 'write_drafts' && hasWriter !== false) input.subagentType = WRITER
     let started = await $.agent.spawn(input)
@@ -476,9 +480,9 @@ async function spawnJob($, job) {
     }
     let agentId = started && !started.deny ? started.agentId : ''
     if (started && !started.deny && !agentId) {
-      // The answer carried no id: the agent is looked up by the name it was started under.
-      const mine = (await $.agent.list() || []).find((a) => a && a.name === 'board-' + job.ev.id)
-      agentId = mine ? mine.id : ''
+      // The answer carried no id: it is the last agent with this description that no job holds yet.
+      const mine = (await $.agent.list() || []).filter((a) => a && a.description === input.description && !side.has(a.id))
+      agentId = mine.length ? mine[mine.length - 1].id : ''
     }
     if (agentId) {
       canSpawn = true

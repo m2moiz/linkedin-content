@@ -16,7 +16,7 @@ import datetime as dt
 from difflib import SequenceMatcher
 import re
 
-VERSION = "3.5.0"
+VERSION = "3.5.1"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
