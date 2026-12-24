@@ -1,6 +1,6 @@
-# Stage A: plan the week
+# Plan the week by hand
 
-With the week board open, the whole week is planned in one pass and saved to the board: follow `references/board.md`, sections "Plan the week" and "One day again". Reading the sources (section 1), what an idea is (section 2) and the week file (section 5) apply as written here. The direction page and the day by day stops (sections 3 and 4) apply only without a board, and to "just one post". Sunday is a normal posting day whenever the board's Days setting includes it.
+With the week board open, `board_cli.py post "<folder>" "next week" stories` plans a week in one command, and none of this is needed. A message from the board that says "Plan my week" is the exception: then the whole week is planned in one pass and saved to the board: follow `references/board.md`, sections "Plan the week" and "One day again". Reading the sources (section 1), what an idea is (section 2) and the week file (section 5) apply as written here. The direction page and the day by day stops (sections 3 and 4) apply only without a board, and to "just one post". Sunday is a normal posting day whenever the board's Days setting includes it.
 
 "Plan next week", "plan this week", "plan the rest of the week". Once per week, when he asks. Target: ten minutes of his time, one day on screen at a time.
 
@@ -57,7 +57,7 @@ Three ideas for the day on its pick page (`weeks/<monday>/pick-mon.html` and so 
 Chat: "Monday's three ideas are in weeks/2026-11-09/pick-mon.html. Pick 1, 2 or 3, or say another three." One day per message. After his pick, journal it, update the week file, then write the next day's page at once. Do not show two days in one message unless he asks ("show me the whole week").
 
 - "Another three" means three fresh angles. Use any reason he volunteered. Record the rejected set for this date. Preserve his selection until he changes it. Never require an explanation. When evidence runs out, keep the strongest supported draft and tell him briefly.
-- "Swap Wednesday and Friday": do it, no questions.
+- "Swap Wednesday and Friday": do it, no questions. With the board: `post "<folder>" wed move fri --swap`.
 - He may give his own idea for a day. It wins, and goes in the file as `source: his own`.
 - He may stop after any day. The week file holds what is picked so far; "plan next week" later resumes at the first day without a pick.
 

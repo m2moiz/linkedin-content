@@ -16,7 +16,7 @@ import datetime as dt
 from difflib import SequenceMatcher
 import re
 
-VERSION = "3.5.1"
+VERSION = "3.6.0"
 SCHEMA = 1
 KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
@@ -31,7 +31,7 @@ STALE_MINUTES = 45
 # Action type -> the fields it may carry besides "type" and the optional "week".
 ACTIONS: dict[str, tuple[str, ...]] = {
     "save_idea": ("day", "text"), "restore": ("key",), "revise_story": ("idea_id", "text"),
-    "save_note": ("idea_id", "text"), "choose_format": ("idea_id", "text"),
+    "save_note": ("idea_id", "text"), "choose_format": ("idea_id", "text"), "swap_hook": ("idea_id",),
     "refresh_stories": ("day",), "prepare_day": ("day", "idea_id"),
     "fix_post": ("day", "idea_id"),
     "pick": ("day", "idea_id"), "unpick": ("day",), "move": ("idea_id", "to_day"), "own_idea": ("day", "text"),
@@ -46,7 +46,7 @@ SETTINGS_ACTIONS = ("set_days", "radar_ok")
 IDEA_TEXT = ("hook", "why", "why_now", "you_add", "from", "source_url", "format", "funnel", "needs", "answer",
              "moved_from", "changed", "story", "source_date", "locator", "alt_hook", "hook_reason",
              "first_comment", "visual_brief", "private_note", "author_edit", "format_edit", "digest_ref", "topic", "optional_note")
-IDEA_FIELDS = ("id",) + IDEA_TEXT + ("state", "recommended", "own")
+IDEA_FIELDS = ("id",) + IDEA_TEXT + ("state", "recommended", "own", "from_notes", "wish")
 
 
 class Refused(Exception):
@@ -65,6 +65,17 @@ def unanswered(*parts: str) -> bool:
     """A private question may be displayed alongside a draft, never inside finished copy."""
     return any(re.search(r"\[\s*(?:ask\s+(?!(?:for|about|if|whether|an?|the|your)\b)\w+|needs?\s+from\s+you|[aà]\s+confirmer|confirm|tbd|todo|insert|add\s+(?:the\s+)?(?:links?|url|source)|placeholder)\b", part or "", re.I)
                for part in parts)
+
+
+FILLER = frozenset("""who whom whose what why where when which how is are was were am be been do does did done can could will would shall should may might must have has had
+the a an it its this that these those and or but so if then than i you he she we they me him her us them my your his our their of to in on at for from by with about into not no yes ok okay
+hi hello hey test testing asdf qwerty bla blah foo bar please thanks thank something anything nothing everything stuff thing things idea ideas post posts write writing text linkedin one some any more
+me again now today tomorrow here there really just maybe hm hmm um uh aha""".split())
+
+
+def says_nothing(text: str) -> bool:
+    """"why?" or "write something": words that name no subject, so nobody could know what the post is about."""
+    return not re.search(r"\d", text) and not [w for w in re.findall(r"[^\W\d_]{2,}", text.lower()) if w not in FILLER]
 
 
 def words(value: str) -> str:
@@ -141,6 +152,14 @@ def week_shift(week_start: str) -> int:
     return 7 - o if o else 0
 
 
+HOLIDAYS = {"01-01": "New Year's Day", "12-25": "Christmas Day", "12-26": "Boxing Day"}  # the page names the same three (reading.js)
+
+
+def rests(day: dict, date: str) -> bool:
+    """A public holiday on which nothing is planned yet: it is no posting day until he says so."""
+    return date[5:] in HOLIDAYS and not day["ideas"]
+
+
 def monday_for(today: str, week_start: str, which: str = "this") -> str:
     """The Monday that names the week holding today ("this"), the one after ("next"), or a given Monday."""
     if which not in ("this", "next"):
@@ -210,6 +229,14 @@ def clean_idea(raw: object, where: str) -> dict:
         if not isinstance(raw.get(f, False), bool):
             raise Refused(f"{where}: \"{f}\" must be true or false.")
         idea[f] = raw.get(f, False)
+    if raw.get("from_notes"):  # an idea of his own: "yes" when Claude writes the post from it, "no" when it is the post
+        if raw["from_notes"] not in ("yes", "no"):
+            raise Refused(f"{where}: from_notes must be yes or no.")
+        idea["from_notes"] = raw["from_notes"]  # only when he said so, for an approval covers every field of its story
+    if raw.get("wish"):  # what he asked for when these stories were looked for: the post answers it too
+        if not isinstance(raw["wish"], str) or len(raw["wish"]) > 500:
+            raise Refused(f"{where}: wish must be a short text.")
+        idea["wish"] = raw["wish"]
     return idea
 
 
@@ -290,7 +317,7 @@ def check_action(action: object) -> dict:
     kind = action["type"]
     if kind not in ACTIONS:
         raise Refused(f"The board does not know the action \"{kind}\". Reload the page.")
-    optional = {"revise_story": {"original", "review_key"}, "save_idea": {"first_comment"}}.get(kind, set())
+    optional = {"revise_story": {"original", "review_key"}, "save_idea": {"first_comment", "write", "again"}, "refresh_stories": {"text", "write"}, "pick": {"first"}}.get(kind, set())
     unknown = sorted(set(action) - {"type", "week"} - set(ACTIONS[kind]) - optional)
     if unknown:
         raise Refused(f"The action \"{kind}\" has no field \"{unknown[0]}\". Reload the page.")
@@ -317,9 +344,12 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
             raise Refused("This post is already marked as posted.")
         if kind == "save_idea":
             text = _text(a, "your idea")
+            if a.get("write") == "yes" and says_nothing(text):
+                raise Refused("Claude needs a little more to write from. Say in a few words what the post is about.")
             title, _, story = text.partition("\n")
-            idea = clean_idea({"hook": title, "story": story, "from": "Your idea", "own": True,
-                               "first_comment": a.get("first_comment", ""), "id": _next_id(b, day["key"])}, "Your idea")
+            before = parse_date(a["again"]) if a.get("again") else None  # a post of an earlier day that he uses once more
+            idea = clean_idea({"hook": title, "story": story, "from": f"Your post of {before.day} {before:%B}" if before else "Your idea", "own": True,
+                               "first_comment": a.get("first_comment", ""), "from_notes": a.get("write", ""), "id": _next_id(b, day["key"])}, "Your idea")
             day["ideas"].append(idea)
             _settle(day)
             _journal(b, now, "own idea", day["key"], idea["id"], text)
@@ -340,13 +370,19 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
         else:
             _journal(b, now, "asked for three readable stories", day["key"])
 
-    elif kind in ("revise_story", "save_note", "choose_format"):
+    elif kind in ("revise_story", "save_note", "choose_format", "swap_hook"):
         day, idea = _find(b, a["idea_id"])
         _not_writing(day)
         if day["status"] == "posted":
             raise Refused("This post is already marked as posted.")
-        text = _text(a, "your changes")
-        if kind == "revise_story":
+        text = "" if kind == "swap_hook" else _text(a, "your changes")
+        if kind == "swap_hook":  # the other opening takes its place, and the one that stood there is the other one now
+            if not idea.get("alt_hook", "").strip():
+                raise Refused("This story has no other hook. Reload the page.")
+            if day["post_dir"] and idea["state"] == "picked":
+                remember(b, day, idea, "Before the other hook")
+            idea.update(hook=idea["alt_hook"], alt_hook=idea["hook"], hook_reason="")
+        elif kind == "revise_story":
             current = idea["hook"] + ("\n" + idea["story"] if idea.get("story") else "")
             if "original" in a and a["original"] != current:
                 raise Refused("This story changed while you were editing. Copy your edits before reloading.")
@@ -388,6 +424,8 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
         idea = next((i for i in day["ideas"] if i["id"] == a["idea_id"]), None)
         if idea is None:
             raise Refused(f"That idea is not on {NAMES[day['key']]} any more. Reload the page.")
+        if a.get("first") and pick_of(day):  # "Let Claude pick", and he has told his own story for this day in the meantime
+            raise Refused(f"{NAMES[day['key']]} got its story a moment ago, so it stays as it is.")
         if idea["state"] != "picked":
             previous = pick_of(day)
             if previous:
@@ -535,6 +573,13 @@ def apply(board: dict, action: dict, now: str = "", shown: list[str] | None = No
     return b
 
 
+def _first_day(idea: dict, key: str, dest: str) -> str:
+    """The weekday a story was found for, when it stands on another one now."""
+    first = idea.get("moved_from") or key
+    home = first == dest and (dest != key or idea.get("moved_from"))  # the same weekday of another week and back again
+    return "" if home else first
+
+
 def swap_picks(board: dict, key: str, other: dict, dest: str, idea_id: str, partner_id: str, now: str):
     """Swap exactly the two visible picks, preserving the unchosen cards on both days."""
     left = copy.deepcopy(board)
@@ -549,7 +594,7 @@ def swap_picks(board: dict, key: str, other: dict, dest: str, idea_id: str, part
             raise Refused("An already posted story must stay on its original date.")
     if left is not right:
         x["id"], y["id"] = _next_id(right, dest), _next_id(left, key)
-    x["moved_from"], y["moved_from"] = key, dest
+    x["moved_from"], y["moved_from"] = _first_day(x, key, dest), _first_day(y, dest, key)
     a["ideas"][a["ideas"].index(x)], b["ideas"][b["ideas"].index(y)] = y, x
     for field in ("status", "post_dir", "note"):
         a[field], b[field] = b[field], a[field]
@@ -572,7 +617,7 @@ def move_between(board: dict, key: str, other: dict, dest: str, idea_id: str, no
     left, right = copy.deepcopy(board), copy.deepcopy(other)
     a, b = _day(left, key), _day(right, dest)
     idea = a["ideas"].pop(a["ideas"].index(pick))
-    idea.update(id=_next_id(right, dest), moved_from=key)
+    idea.update(id=_next_id(right, dest), moved_from=_first_day(idea, key, dest))
     b["ideas"].insert(0, idea)
     b.update(status=a["status"], post_dir=a["post_dir"], note=a["note"])
     _settle(a)

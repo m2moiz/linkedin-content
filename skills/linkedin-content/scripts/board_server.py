@@ -32,7 +32,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import post_review  # noqa: E402
 import board_state as state  # noqa: E402
 import his_text  # noqa: E402
+import live_chat  # noqa: E402
+import live_desk  # noqa: E402
+import live_post  # noqa: E402
+import live_stories  # noqa: E402
 import board_store as store  # noqa: E402
+import source_pages as pages  # noqa: E402
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "board"
 ASSET_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -84,7 +89,7 @@ def _seconds(start: str, end: str) -> float | None:
         return None
 
 
-class Desk:
+class Desk(live_desk.LiveDesk, live_stories.StoryDesk, live_chat.ChatDesk):
     """One LinkedIn folder: load, ask the rules, save, tell the page. The only writer while the server runs."""
 
     def __init__(self, folder: Path) -> None:
@@ -111,6 +116,9 @@ class Desk:
         self._sources_at = 0.0
         self._sources_busy = False
         self.last_use = time.monotonic()
+        self._stories_start()
+        self._live_start()
+        self._chat_start()
 
     # ----- time, settings, weeks -----
     def today(self) -> str:
@@ -274,7 +282,7 @@ class Desk:
 
     def _own_copy(self, item: dict, idea: dict) -> dict | None:
         """His own words with no post folder yet: an edited draft, or an idea he wrote out himself."""
-        if item["status"] != "picked" or item.get("post_dir") or not (idea.get("author_edit") or idea.get("own") and idea.get("story")):
+        if item["status"] != "picked" or item.get("post_dir") or live_post.is_notes(idea) or not (idea.get("author_edit") or idea.get("own")):
             return None
         post, comment = (idea["hook"] + "\n" + idea.get("story", "")).strip(), idea.get("first_comment", "").strip()
         busy = self._day_busy(item["week"], item["key"])
@@ -312,7 +320,7 @@ class Desk:
             ready = store.newest_pages(self.folder, item["post_dir"]).get("ready")
             # New stories and a week plan keep his pick, so they never hold up a finished post.
             busy = any(job["week"] == item["week"] and job["day"] in ("", item["key"]) and (
-                job["kind"] in WORK_ON_A_POST or job["kind"] == "change_idea" and job.get("idea_id") == idea["id"])
+                job["kind"] in WORK_ON_A_POST and job["text"] != "visual" or job["kind"] == "change_idea" and job.get("idea_id") == idea["id"])
                 for job in self.waiting)
             identity = [item["date"], item["post_dir"], idea, caption, comment]
             edit_key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -403,7 +411,9 @@ class Desk:
 
     def _item(self, day: dict, week: str, cfg: dict, writable: bool, passages: list[str]) -> dict:
         """One day as the page reads it: its real date, its ideas with their warnings, and what stops a copy."""
-        item = dict(day, date=state.day_date(week, day["key"], cfg["week_start"]), week=week, enabled=cfg["days"].get(day["key"], False),
+        date = state.day_date(week, day["key"], cfg["week_start"])
+        uses = cfg["days"].get(day["key"], False)
+        item = dict(day, date=date, week=week, enabled=uses and not state.rests(day, date), rests=uses and state.rests(day, date),
                     read_only=not writable, page=store.newest_page(self.folder, day.get("post_dir")), copy_problem=self.copy_problem(day))
         item["ideas"] = [dict(x, private_warning=state.flagged(x, passages), unfinished=state.unanswered(x["hook"], x.get("story"), x.get("first_comment")))
                          for x in day["ideas"]]
@@ -445,7 +455,7 @@ class Desk:
                 review = (self._review_snapshot(mine) if mine else None) or {}
                 rows.append(dict(words, id=where, date=date, question=state.unanswered(words["post"], words["comment"]),
                                  approved=bool(review.get("approved")), posted=bool(mine and mine["status"] == "posted"),
-                                 page=store.newest_page(self.folder, where)))
+                                 page=store.newest_page(self.folder, where), **({"week": mine["week"], "key": mine["key"]} if mine else {})))
                 if len(rows) == 200:
                     break
             # His own words, approved as they were, have no post folder. They are posts of his all the same.
@@ -475,19 +485,34 @@ class Desk:
                 return {"date": date, "id": day.get("post_dir") or date}
         return None
 
+    def _went(self, board: dict, key: str) -> str:
+        """The day to which his post for this day was moved, as long as it stands there."""
+        for j in reversed(board.get("journal_queue", [])):
+            week, name = board["week"], j["idea_id"]
+            if j["what"] == "moved out" and j["day"] == key:
+                week = j["text"]
+                name = next((x["idea_id"] for x in self.load(week)[0].get("journal_queue", []) if x["what"] == "moved in" and x["at"] == j["at"] and x["text"] == board["week"]), "")
+            elif j["what"] != "moved" or not j["text"].startswith(f"{key} to "):
+                continue
+            there = board if week == board["week"] else self.load(week)[0]
+            on = next((d["key"] for d in there["days"] if name and (state.pick_of(d) or {}).get("id") == name), "")
+            return state.day_date(week, on, self.settings()["week_start"]) if on else ""
+        return ""
+
     def reading(self, which: str) -> dict:
         """One calendar window, retaining each date's actual storage week, including Sunday."""
-        if which not in ("this", "next"):
+        if which not in ("this", "next", "after"):  # the week after next is only a place a post can go to
             raise state.Refused("Choose this week or next week.")
         with self.lock:
             self._drop_dead()
             today, cfg = self.today(), self.settings()
-            monday = state.monday_for(today, "mon", which)
+            monday = state.monday_for(today, "mon", which) if which != "after" else (dt.date.fromisoformat(state.monday_for(today, "mon", "next")) + dt.timedelta(7)).isoformat()
             first = dt.date.fromisoformat(monday)
             dates = [(first + dt.timedelta(days=k)).isoformat() for k in range(7)]
             weeks = {date: state.monday_for(date, cfg["week_start"]) for date in dates}
             snapshots = {w: self.load(w) for w in sorted(set(weeks.values()))}
             visible, past, history, problems = [], [], [], []
+            near = {on: (d["key"], pick) for edge in (dates[0], dates[-1]) for on, d in self._live_around(edge)[0] if (pick := state.pick_of(d))}  # his posts of the weeks beside this one too: a story he moved there is told there
             try:
                 passages = self._radar_text()[2]
             except (OSError, ValueError, RuntimeError, state.Refused):
@@ -502,11 +527,27 @@ class Desk:
                     if date not in dates:
                         continue
                     item = self._item(day, w, cfg, writable, passages)
+                    if date >= today and not state.pick_of(day) and (to := self._went(board, key)):
+                        item["went"] = to
                     if date >= today:
+                        for idea, saved in zip(item["ideas"], day["ideas"]):  # a post he set aside for another pick waits on its story
+                            row = next((r for r in reversed(board.get("history", [])) if saved["state"] != "picked" and r.get("post") and r.get("status") in state.AFTER_WRITING and r["day"] == key
+                                        and state.same_story(r["idea"], saved)), None)
+                            if row and (words := self._live_kept(row)):
+                                idea["kept"] = {"post": words["post"], "comment": words["comment"]}
+                            if saved["state"] != "picked" and (twin := live_stories.twin(date, saved, [(on, *x) for on, x in sorted(near.items()) if live_stories.apart(on, date) < 15])):
+                                idea["twin"] = twin
+                            if saved["state"] != "picked" and (when := self._stories_told(saved)):
+                                idea["told"] = when
+                        card = self.live_card(item)  # first, for it brings along the approval of a post that moved
                         review = self._review_snapshot(item)
+                        if review is None and item["status"] == "posted" and (words := self._written(item.get("post_dir")))["post"]:
+                            review = dict(words, approved=False, revision="", as_is="", busy=False, checked=False)  # what went out, to read and to copy
                         if review is not None:
                             item["review"] = review
-                        elif stage := self._preparation(item):
+                        if card:
+                            item["live"] = card
+                        elif review is None and (stage := self._preparation(item)):
                             item["preparation"] = stage
                         visible.append(item)
                     elif state.pick_of(day) or day.get("post_dir"):
@@ -516,7 +557,10 @@ class Desk:
                     if date in dates:
                         history.append(dict({"post": "", "comment": ""}, **row, week=w, date=date,
                                             page=store.newest_page(self.folder, row.get("post_dir"))))
-            jobs = []
+            jobs, far = [], []
+            for job in self.waiting:  # the other week is being prepared while he looks at this one
+                if job["kind"] == "more_ideas" and job["day"] in state.KEYS and today <= (date := state.day_date(job["week"], job["day"], cfg["week_start"])) and date not in dates:
+                    far.append(dict(self._public(job), date=date))
             for w in snapshots:
                 for job in self.waiting + self._failed(w):
                     if job["week"] != w:
@@ -527,7 +571,7 @@ class Desk:
             return {"today": today, "start": monday, "end": dates[-1], "version": self.version, "latest": self.latest,
                     "days": sorted(visible, key=lambda x: x["date"]), "past": past, "history": history,
                     "radar": store.radar(self.folder, today), "sources": self.sources(), "problems": problems,
-                    "jobs": jobs, "selection": store.read_selection(self.folder, monday), "author": self._author(),
+                    "jobs": jobs, "other_jobs": far, "selection": store.read_selection(self.folder, monday), "author": self._author(), "agents_only": self.no_calls,
                     "day_after": self._day_after(today) if which == "this" else None}
 
     def select_dates(self, body: object) -> dict:
@@ -595,6 +639,7 @@ class Desk:
         for d in board["days"]:
             d["date"] = state.day_date(board["week"], d["key"], start)
         store.write_board(self.folder, board)
+        self._live_sync()
 
     def sources(self) -> dict:
         """What the Sources panel lists. A linked folder on a network drive that is off can take many seconds to
@@ -625,10 +670,11 @@ class Desk:
     def waiting(self) -> list[dict]:
         return [e for e in self.events if e["state"] in ACTIVE]
 
-    @staticmethod
-    def _public(e: dict) -> dict:
-        out = {k: e[k] for k in ("id", "kind", "day", "idea_id", "taken", "state", "step", "queued_at", "started_at", "beat_at", "why", "asking")}
-        return dict(out, only_check=e["text"] == "check") if e["kind"] == "fix_post" else out
+    def _public(self, e: dict) -> dict:
+        out: dict = {k: e[k] for k in ("id", "kind", "day", "idea_id", "taken", "state", "step", "queued_at", "started_at", "beat_at", "why", "asking")}
+        if e["id"] in self.story_asks:
+            out["secs"] = self._stories_left(e)
+        return dict(out, only_check=e["text"] == "check", visual=e["text"] == "visual") if e["kind"] == "fix_post" else out
 
     def _failed(self, monday: str) -> list[dict]:
         """Jobs of this week that failed and were not asked for again since."""
@@ -742,7 +788,8 @@ class Desk:
                 self._save(board)
             # A half-finished fix may already have changed the words. The ones he had come back. They are written
             # as a new save, so a review of the other words can never stand beside them.
-            if before.get("post") and before.get("post_dir"):
+            # A post in the editor keeps its own steps, and what he wrote since the work began is his.
+            if before.get("post") and before.get("post_dir") and not (self.folder / before["post_dir"] / "live.json").is_file():
                 stands, root = self._written(before["post_dir"]), self.folder / before["post_dir"]
                 for part, name in (("post", "post.txt"), ("comment", "first-comment.txt")):
                     if stands["post"] and stands[part] != before.get(part, ""):
@@ -766,7 +813,7 @@ class Desk:
             e.update(state="running", step="Checking your changes", beat_at=now, asking=False)
             return
         if how == "done" and e["kind"] == "fix_post" and not e.get("awaiting_draft"):
-            how, why = "failed", why or "It stopped before the post was checked."
+            how, why = "failed", why or ("Claude stopped before the picture was ready." if e["text"] == "visual" else "It stopped before the post was checked.")
         if how == "done" and e["kind"] == "plan_week":
             # A plan that ended with some days written is kept as it is; the days without ideas say so themselves.
             board, _, _ = self.load(e["week"])
@@ -920,8 +967,8 @@ class Desk:
                     if "status" in row and "key" not in row:
                         row.update(self._written(row["post_dir"]), key=secrets.token_hex(8))
                 if kind == "pick":
-                    state.bring_back(new, a["day"], lambda row: bool(row.get("post")) and self._written(row["post_dir"]) == {
-                        "post": row["post"], "comment": row.get("comment", "")})
+                    state.bring_back(new, a["day"], lambda row: bool(self._live_kept(row)))
+                    self._live_twin(new, a["day"])
                 todo = [d for d in new["days"] if d["key"] in shown and d["status"] == "picked" and not self._day_busy(monday, d["key"])] if kind == "write_drafts" else []
                 if kind == "write_drafts" and not todo:
                     raise state.Refused("Everything you picked is already being written.")
@@ -940,7 +987,10 @@ class Desk:
             out: dict = {"ok": True}
             if kind == "refresh_stories":
                 store.write_active(self.folder, monday)
-                out["event_id"] = self._event("more_ideas", monday, a["day"], text="Read before picking")
+                out["event_id"] = self._event("more_ideas", monday, a["day"], text=live_stories.ASKED)
+                self.events[-1].update(wish=" ".join(str(a.get("text") or "").split())[:500], **({"then": "write"} if a.get("write") == "yes" else {}))
+                self._stories_tick()
+                self.live_change.notify_all()
             elif kind == "prepare_day":
                 store.write_active(self.folder, monday)
                 out["event_id"] = self._event("write_drafts", monday, a["day"], a["idea_id"])
@@ -964,6 +1014,7 @@ class Desk:
                 out["event_id"] = out["event_ids"][0]
             elif kind == "retry_job":
                 out["event_id"] = self._event(target["kind"], target["week"], target["day"], target["idea_id"], target["text"], target["page"])
+                self.events[-1].update({k: target[k] for k in ("wish", "then") if target.get(k)})
             elif kind == "cancel_job":
                 self._stop(target, now)
             elif kind in state.EVENT_KINDS:
@@ -998,7 +1049,7 @@ class Desk:
         """The asks after an id. Each is handed out once: a second Claude window on the same folder, or a session
         that lost its place, gets only what nobody has taken (review finding F14). again=True lists everything."""
         with self.lock:
-            out = [e for e in self.events if e["id"] > since and (again or (e["state"] == "queued" and not e["taken"]))]
+            out = [e for e in self.events if e["id"] > since and (again or (e["state"] == "queued" and not e["taken"] and not self._stories_mine(e)))]
             fresh = [] if again else [w for w in self.waiting if not w["taken"] and any(e["id"] == w["id"] for e in out)]  # a listing takes nothing
             for w in fresh:
                 w["taken"] = True
@@ -1022,12 +1073,15 @@ class Desk:
         except state.Refused as e:
             store.trace(self.folder, "cli_refused", cmd=name, why=str(e)[:200])
             raise
-        if name not in ("state", "calendar", "step"):
-            store.trace(self.folder, "cli", cmd=name, day=str(cmd.get("day") or ""), status=str(cmd.get("status") or cmd.get("kind") or ""),
+        if name not in ("state", "calendar", "step") and cmd.get("do") != "show":
+            store.trace(self.folder, "cli", cmd=name, day=str(cmd.get("day") or ""), status=str(cmd.get("status") or cmd.get("kind") or cmd.get("do") or ""),
                         ms=round((time.perf_counter() - began) * 1000, 1))
         return out
 
     def _cli(self, name: str, cmd: dict) -> dict:
+        if name == "post":
+            with self.lock:  # one command is one step: a click on the page comes before it or after it, never in between
+                return self.chat_post(cmd)
         with self.lock:
             now = self.now()
             if name == "attach_review":
@@ -1187,6 +1241,21 @@ class Desk:
                     out["journal"] = lines
                     store.log(self.folder, "cli", "take-journal", str(len(lines)), self.version)
                 self._save(new)
+            elif name == "picture":  # the picture of a finished post is made: its page is put together and the day has it
+                import post_picture
+
+                monday, post_dir = self.monday(cmd.get("week") or ""), str(cmd.get("post_dir") or "").strip("/")
+                self._just_stopped(monday, {cmd.get("day")}, WORK_ON_A_POST)
+                self._writable(monday)
+                page = post_picture.finish(self.folder, post_dir, str(cmd.get("made") or ""), cmd.get("checks") or 0, self._author(),
+                                           date=state.day_date(monday, cmd["day"], self.settings()["week_start"]) if cmd.get("day") in state.KEYS else "")
+                board = self._writable(monday)  # the day shows this kind of picture from now on, whoever asked for it
+                chosen = state.pick_of(next(d for d in board["days"] if d["key"] == cmd.get("day")))
+                many = (self.folder / post_dir / str(cmd.get("made")) / "carousel.pdf").is_file()
+                if chosen and chosen.get("format") not in (("carousel",) if many else ("post", "infographic")):
+                    chosen.update(format="carousel" if many else "post", format_edit="yes")
+                    self._save(board)
+                return dict(self.cli({"cmd": "set_status", "day": cmd.get("day"), "status": "draft_ready", "post_dir": post_dir, "week": monday}), page=f"{post_dir}/{page}")
             elif name == "step":  # a job says which step it is at: board_cli.py step <folder> <job> <words>
                 self.job({"id": cmd.get("job"), "step": str(cmd.get("text") or "")})
                 return {"ok": True}
@@ -1201,6 +1270,14 @@ class Desk:
 
 
 # ---------- the door ----------
+
+def seconds(q: dict, name: str) -> float:
+    try:
+        n = float((q.get(name) or ["0"])[0])
+    except ValueError:
+        return 0.0
+    return n if n == n else 0.0
+
 
 def make_handler(desk: Desk, token: str, port_box: list[int], stop):
     ptoken = page_token(token)
@@ -1305,7 +1382,14 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                 if path == "/newest":  # the newest page of each stage of one post, for the links between them
                     return self.send_json(store.newest_pages(desk.folder, (q.get("dir") or [""])[0]))
                 if path == "/reading":
+                    desk.live_tick()
                     return self.send_json(desk.reading((q.get("week") or ["this"])[0]))
+                if path == "/asks":  # single questions to Claude, for the bridge that carries them
+                    return self.send_json(desk.asks(seconds(q, "wait"), {int(n) for n in (q.get("running") or [""])[0].split(",") if n.isdigit()}))
+                if path == "/live":
+                    return self.send_json(desk.live_view((q.get("date") or [""])[0], (q.get("seen") or [""])[0], seconds(q, "wait"), read=True))
+                if path == "/live-doc":
+                    return self.send_json(desk.live_doc((q.get("date") or [""])[0], (q.get("doc") or [""])[0]))
                 if path == "/earlier":
                     return self.send_json(desk.earlier())
                 if path == "/stopped":  # asks he took back or stopped, for the bridge that runs them
@@ -1323,7 +1407,7 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                             contents = desk._radar_text()[0]
                     except state.Refused:
                         return self.send_text(422, "Could not read the latest Radar. Check the file in its folder.")
-                    return self.send_text(200, contents)
+                    return self.send_bytes(200, pages.radar_page(contents, source.name, quote(token)).encode("utf-8"), ASSET_TYPES[".html"], {"Content-Security-Policy": CSP, **ALONE})
                 if path == "/state":
                     return self.send_json(desk.state((q.get("week") or ["next"])[0]))
                 if path == "/summary":
@@ -1446,6 +1530,10 @@ def make_handler(desk: Desk, token: str, port_box: list[int], stop):
                     return self.send_json(desk.move_pick(body))
                 if url.path == "/action":
                     return self.send_json(desk.act(body))
+                if url.path == "/live":
+                    return self.send_json(desk.live_act(body))
+                if url.path == "/ask":
+                    return self.send_json(desk.answered(body))
                 if url.path == "/say":
                     return self.send_json(desk.say(body))
                 if url.path == "/job":

@@ -7,6 +7,7 @@
   --blue: color-mix(in srgb, var(--primary, #1f5f8b) 80%, var(--foreground, #161a22));
   --pale: var(--secondary, #edf4f8);
   --edge: var(--border, #cbd4de);
+  --rim: color-mix(in srgb, var(--sub) 55%, var(--edge)); /* the border of anything he can press */
   --sheet: var(--card, #fff);
   --line: var(--accent, #dfeaf1);
   --yes: var(--success, #166040);
@@ -53,7 +54,7 @@ select {
 button,
 select {
   cursor: pointer;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--rim);
   background: var(--sheet);
   border-radius: 7px;
   min-height: 36px;
@@ -61,6 +62,7 @@ select {
   font-weight: 600;
   line-height: 1.15;
 }
+select { max-width: 100%; }
 button:hover,
 select:hover {
   border-color: var(--blue);
@@ -237,9 +239,30 @@ small,
   color: var(--yes);
   font-weight: 600;
 }
+/* a day that has its post: the post leads, and the stories he did not take stay in reach without taking the room */
+.lane.has {
+  grid-template-rows: auto;
+}
+.lane.has .story:not(.chosen) {
+  padding: 9px 13px 7px;
+  gap: 3px;
+  box-shadow: none;
+  background: transparent;
+}
+.lane.has .story:not(.chosen) strong {
+  font: 600 16px/1.3 var(--sans);
+  letter-spacing: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.lane.has .story:not(.chosen) .read {
+  font-size: 15px;
+}
 .own {
   width: 100%;
-  border: 1px dashed var(--edge);
+  border: 1px dashed var(--rim);
   background: transparent;
   color: var(--blue);
   min-height: 39px;
@@ -349,6 +372,28 @@ aside hr {
   color: var(--blue);
   font-weight: 600;
 }
+.page label[for='text'],
+.page label.above {
+  display: block;
+}
+.page label.above {
+  margin-top: 16px;
+}
+#wish {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  margin: 6px 0 16px;
+  border: 1px solid var(--sub);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: inherit;
+  font: inherit;
+}
+.page .flex + label[for='text'] {
+  margin-top: 16px;
+}
 .pad {
   padding: 10px 0 0;
 }
@@ -393,6 +438,7 @@ label.check {
   border-bottom: 1px solid var(--edge);
 }
 input[type='checkbox'] {
+  flex: none;
   width: 19px;
   height: 19px;
   accent-color: var(--blue);
@@ -407,6 +453,26 @@ summary {
 }
 details[open] summary {
   margin-bottom: 10px;
+}
+.decide { /* what he can do with a story stays on the screen while he reads it */
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: #fff;
+  padding: 10px 0;
+}
+.decide:empty {
+  display: none;
+}
+.decide::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 16px;
+  background: linear-gradient(#fff0, #fff);
+  pointer-events: none;
 }
 footer {
   margin-top: 19px;
@@ -521,14 +587,20 @@ footer button {
     grid-template-columns: 1fr;
   }
   .tabdays {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
     padding-bottom: 12px;
     gap: 6px;
-    flex-wrap: wrap;
+  }
+  .tabdays:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .tabdays:has(> :nth-child(7)) {
+    grid-template-columns: repeat(4, 1fr);
   }
   .tabdays button {
-    flex: 1;
-    padding: 7px 5px;
+    padding: 7px 4px;
+    white-space: nowrap;
   }
   .lane:not(.active) {
     display: none;
@@ -641,8 +713,51 @@ body {
   align-self: stretch;
   grid-auto-rows: auto;
 }
-.lane.three {
-  grid-template-rows: auto repeat(3, minmax(100px, 1fr)) auto;
+.lane.three:not(.has) {
+  grid-template-rows: auto repeat(3, minmax(100px, auto)) auto;
+}
+/* four days stand side by side, and seven in two rows: no day stands alone below the others */
+@container (min-width:930px) {
+  .board:has(> .lane:is(:nth-child(4), :nth-child(7)):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .board:has(> .lane:is(:nth-child(4), :nth-child(7)):last-child) :is(.lane:not(.has) .story, .chosen) strong {
+    font-size: 19px;
+    -webkit-line-clamp: 7;
+  }
+}
+@container (min-width:680.02px) and (max-width:929.98px) {
+  .board:has(> .lane:is(:nth-child(2), :nth-child(4)):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.inlane {
+  display: none;
+}
+#screen .success,
+.lane {
+  scroll-margin-top: 10px;
+}
+.apart {
+  gap: 4px 18px;
+}
+.lane .notice .pulse {
+  display: inline-block;
+  margin-right: 5px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.fields label {
+  display: block;
+  margin-bottom: 5px;
+}
+.fields select {
+  width: 100%;
+  min-height: 44px;
+  text-overflow: ellipsis;
 }
 .lane .actions button,
 .actions a {
@@ -650,7 +765,15 @@ body {
   overflow-wrap: anywhere;
 }
 button[disabled] {
-  cursor: wait;
+  cursor: default;
+}
+.gone { /* that the connection is gone is seen wherever he is on the page */
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.twin.quiet {
+  color: var(--sub);
 }
 #hint {
   position: sticky;
@@ -678,7 +801,10 @@ pre {
 
 .quick-read { display: none; }
 @container (max-width:680px) {
+  .inlane:not(.today) { display: block; } /* one day is on the screen: the others say here how far they are */
   .quick-read { display: flex; gap: 8px; margin-bottom: 12px; }
+  button, select, .reader .primary { min-height: 44px; } /* a finger */
+  .link { min-height: 44px; padding: 3px 6px; margin: 0 -6px; }
 }
 
 .decision {

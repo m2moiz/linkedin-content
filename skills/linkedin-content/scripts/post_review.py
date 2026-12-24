@@ -20,6 +20,9 @@ STALE = "The text or review changed. Open the latest checked version before copy
 HOLD = "This version is in review. Finish the checks before copying."
 
 
+EDITOR = "You approve and copy this post on your week page."  # a post from the editor: its page only shows it
+
+
 def package_problem(pk: dict) -> str:
     if pk.get("ask_you") or any(check_post.requires_confirmation(c) for c in pk.get("claims") or []):
         return "Resolve the question about this post before copying."
@@ -214,7 +217,7 @@ def inspect(directory: Path, pk: dict, *, review_visual: bool = False) -> str:
         return HOLD
 
 
-PARTS = {"topic": "The topic", "hook": "The hook", "middle": "The middle", "cta": "The closing question",
+PARTS = {"topic": "The topic", "hook": "The hook", "middle": "The middle", "cta": "The ending",
          "copy": "The wording", "share": "How shareable it is", "visual": "The visual"}
 COUNTS = ("no", "one", "two", "three", "four", "five", "six", "seven")
 REASONS = {"ask him": "Not in your files. Is it true?", "differs": "Your source says it differently."}

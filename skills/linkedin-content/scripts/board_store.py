@@ -155,6 +155,9 @@ def newest_page(folder: Path, post_dir: str | None) -> str:
     ready = newest_pages(folder, post_dir).get("ready")
     if ready:
         return f"{post_dir}/{ready}"
+    pages = [p for p in pages if not re.fullmatch(r"ready(?:-\d{1,3})?\.html", p.name)]
+    if not pages:
+        return ""
     best = max(pages, key=lambda p: (int(p.stat().st_mtime), max((n for n, st in enumerate(stages) if p.name.startswith(st)), default=-1), p.name))
     return f"{post_dir}/{best.name}"
 
@@ -183,7 +186,30 @@ def newest_pages(folder: Path, rel_dir: str) -> dict:
                 best = max(best, (int(m.group(1) or 1), name))
         if best[1]:
             out[stage] = best[1]
+        if stage == "ready" and best[1] and (put := _put_back(d, best[0])) is not None:
+            out.pop(stage) if not put else out.update({stage: put})
     return out
+
+
+SHOWN = "shown.txt"  # after Undo: the page that counts although a later one is there
+
+
+def _put_back(d: Path, last: int) -> str | None:
+    """The finished page Undo went back to, "" when that is the time before there was one, and None when the newest page counts."""
+    try:
+        name, _, at = (d / SHOWN).read_text(encoding="utf-8").strip().partition(" ")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if at != str(last):  # another page was made since
+        return None
+    return "" if name == "-" else name if re.fullmatch(r"ready(?:-\d{1,3})?\.html", name) and (d / name).is_file() else None
+
+
+def show_page(folder: Path, post_dir: str, name: str) -> None:
+    """Undo and Redo of a picture. Every page and every drawing stays in the folder."""
+    d = folder / post_dir
+    last = max((int(m[1] or 1) for p in d.glob("ready*.html") if (m := re.fullmatch(r"ready(?:-(\d{1,3}))?\.html", p.name))), default=0)
+    _write_whole(d / SHOWN, f"{name or '-'} {last}\n")
 
 
 # ---------- our own small files ----------

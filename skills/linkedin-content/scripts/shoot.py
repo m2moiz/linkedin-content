@@ -6,14 +6,17 @@ Usage:
   shoot.py --check
 
 Looks for Microsoft Edge, then Google Chrome, then Brave, at their usual places on Windows and macOS and on
-PATH. Runs the first one found without a window, with its own temporary profile and a 60 second limit, twice if
-needed, one picture at a time on the whole computer, and tries the next browser when one fails or hangs. Prints one plain line saying which browser made the file.
+PATH. Runs the first one found without a window, with its own temporary profile, twice if needed (20 seconds, then
+60), one picture at a time on the whole computer, and tries the next browser when one fails or hangs. Prints one plain line saying which browser made the file.
 Exit 3, with a plain line, when no browser could make it. Standard library only.
 """
 from __future__ import annotations
 
 import contextlib
+import html
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -22,7 +25,8 @@ import tempfile
 import time
 from pathlib import Path
 
-LIMIT_SECONDS = 60  # a first start without a window can be slow
+LIMIT_SECONDS = 60  # a slow computer may need this
+FIRST_SECONDS = 20  # a picture takes one to three seconds. A browser that hangs at its first start is quicker started again than waited for
 TRIES = 2
 
 
@@ -121,7 +125,7 @@ def one_at_a_time(wait_seconds: float = 300.0):
                 pass
 
 
-def shoot_once(browser: Path, page: Path, out: Path, width: int, height: int) -> str:
+def shoot_once(browser: Path, page: Path, out: Path, width: int, height: int, limit: float = LIMIT_SECONDS) -> str:
     """Run one browser once. Returns "" when the file was made, or a plain reason."""
     if out.exists():
         out.unlink()
@@ -143,9 +147,9 @@ def shoot_once(browser: Path, page: Path, out: Path, width: int, height: int) ->
         except OSError as e:
             return f"could not start ({e})"
         try:
-            proc.wait(timeout=LIMIT_SECONDS)
+            proc.wait(timeout=limit)
         except subprocess.TimeoutExpired:
-            why = f"did not finish in {LIMIT_SECONDS} seconds"
+            why = f"did not finish in {limit:g} seconds"
         finally:
             kill_tree(proc)
             try:
@@ -163,14 +167,47 @@ def shoot_once(browser: Path, page: Path, out: Path, width: int, height: int) ->
     return reason + (f" (it said: {lines[-1][:140]})" if lines else "")
 
 
+def measure(browser: Path, page: Path, script: str, width: int, height: int) -> object:
+    """What a function finds on the page once its fonts are there, or None when this browser cannot say."""
+    return _measure(browser, page, script, width, height, FIRST_SECONDS / 2) or _measure(browser, page, script, width, height, LIMIT_SECONDS / 2)
+
+
+def _measure(browser: Path, page: Path, script: str, width: int, height: int, limit: float) -> object:
+    asked = page.with_name("asked-" + page.name)
+    tail = ("<script>document.fonts.ready.then(() => { const o = document.createElement('pre'); o.id = 'li-measured'; "
+            f"o.textContent = JSON.stringify(({script})()); document.body.append(o) }})</script>")
+    try:
+        asked.write_text(page.read_text(encoding="utf-8").replace("</body>", tail + "</body>"), encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="shoot-", ignore_cleanup_errors=True) as profile:
+            said = Path(profile) / "page.html"
+            with open(said, "wb") as f:
+                proc = subprocess.Popen([str(browser), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
+                                         f"--user-data-dir={profile}", f"--window-size={width},{height}", "--virtual-time-budget=3000", "--dump-dom", asked.resolve().as_uri()],
+                                        stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
+            try:
+                proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                kill_tree(proc)
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                    proc.wait(timeout=5)
+            found = re.search(r'<pre id="li-measured">(.*?)</pre>', said.read_text(encoding="utf-8", errors="replace"), re.S)
+            return json.loads(html.unescape(found[1])) if found else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        asked.unlink(missing_ok=True)
+
+
 def shoot(browser: Path, page: Path, out: Path, width: int, height: int) -> str:
     """Run one browser, a second time if the first try made nothing. Returns "" or the last reason."""
     why = ""
     for attempt in range(TRIES):
-        why = shoot_once(browser, page, out, width, height)
+        why = shoot_once(browser, page, out, width, height, LIMIT_SECONDS if attempt else min(FIRST_SECONDS, LIMIT_SECONDS))
         if not why:
             return ""
-        time.sleep(1.0)
+        time.sleep(.3)
     return why + f", tried {TRIES} times"
 
 

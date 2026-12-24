@@ -743,7 +743,7 @@ def page_viewer(pages: list[str], alt: str, img_cls: str = "card-img", full: str
 VERDICTS = {"found": "Found in the source", "own file": "From your files", "ask him": "Only you can confirm",
             "differs": "The source says something else", "not found": "Not in the source", "not opened": "The source would not open"}
 VERDICTS_OK = ("found", "own file", "ask him")
-REVIEW_KINDS = ("separate agent", "separate pass, same session")
+REVIEW_KINDS = ("separate agent", "separate pass, same session", "separate call")
 
 
 def _claim_title(c: dict) -> str:
@@ -1288,7 +1288,7 @@ def word_diff(before: str, after: str) -> str:
 def render_reviews(reviews: list) -> str:
     """Who checked this post, and when: one line per review, from the review files' headers."""
     items = "".join(el("li", "rv-li", el("span", "rv-who", esc(r["who"])) + el("span", "rv-meta", esc(" · ".join(
-        x for x in (r.get("kind", ""), r.get("at", "")) if x))) + (el("span", "", esc(r["result"])) if r.get("result") else ""))
+        x for x in ("" if r.get("kind") == "separate call" else r.get("kind", ""), r.get("at", "")) if x))) + (el("span", "", esc(r["result"])) if r.get("result") else ""))
         for r in reviews)
     return el("section", "box", el("h2", "box-title", "Who checked this") + el("ul", "rv", items), ' data-c="who checked this"')
 
@@ -1356,7 +1356,7 @@ def render_package(pk: dict, author: dict) -> str:
     side = _alert(pk.get("ask_you", ""), pk.get("ask_why", ""))
     reason = pk.get("_hold") or post_review.package_problem(pk)
     if reason and not pk.get("ask_you"):
-        side += el("section", "box", el("h2", "box-title", "In review") + el("p", "box-meta", esc(reason)))
+        side += el("section", "box", el("h2", "box-title", "Where you approve it" if reason == post_review.EDITOR else "In review") + el("p", "box-meta", esc(reason)))
     fs = pk.get("final_score")
     if fs:  # one more score before he posts, on the text and the visual together
         line = f"{_num(fs['text'])} out of 10 for the text"
@@ -1488,7 +1488,9 @@ def build_html(spec: dict) -> str:
         badge = "in review" if held else "ready"
         spec = dict(spec, steps=[dict(step, badge=badge) if step.get("state") == "now" else step
                                  for step in spec.get("steps", [])])
-        if held:
+        if held == post_review.EDITOR:
+            spec["sub"] = "The words and the picture together, as LinkedIn shows them."
+        elif held:
             spec["title"] = re.sub(r"ready to post|finished post", "in review", spec["title"], flags=re.I)
             spec["sub"] = "Review the current version before posting."
         else:
@@ -1603,7 +1605,7 @@ def checked_html(spec: dict, directory: Path) -> tuple[str, str]:
         validate(spec)
         issue = post_review.inspect(directory, pk) or post_review.checked_receipt(directory)
         if issue:
-            pk["_hold"] = issue
+            pk["_hold"] = pk.get("_hold") or issue
         else:
             stamp = post_review.revision(directory)
     page = build_html(spec)

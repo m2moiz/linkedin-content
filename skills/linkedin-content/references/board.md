@@ -1,6 +1,8 @@
 # The week board
 
-Open the current week in English. A request to open, resume or restart the board is read only. The reader can open every story, compare them side by side or save a personal idea without making a pick. The separate Week tools link keeps the earlier batch controls and work already on disk.
+What he asks for in the chat is one command, `board_cli.py post` (the table in SKILL.md). This file is for a message from the board that names an action, and for work the board cannot do by itself.
+
+A request to open, resume or restart the board is read only. He can open every story, compare them side by side or save his own idea without making a pick.
 
 ## Read before picking
 
@@ -26,11 +28,19 @@ Use `<skill>` as the absolute path of this skill and `<folder>` as his LinkedIn 
 
 ## Open it
 
-`python3 "<skill>/scripts/board_server.py" start "<folder>"` prints the port and a token. Say the address once, in one line: "Your week board is open at http://localhost:<port>/?t=<token>." When a link above the prompt already shows it, say only "Your week board is open: use the link above the prompt."
+`python3 "<skill>/scripts/board_server.py" start "<folder>"` prints the port and a token. Say the address once, in one line: "Your week board is open at http://localhost:<port>/?t=<token>." When a link above the prompt already shows it, say only "Your week board is open: use the link above the prompt." Pages are served by the board; never publish one with an artifact tool.
 
-Pages are served by the board. Never publish a page with an artifact tool.
+**Where the board cannot run.** The board needs a session on his own computer (the Code tab of Claude Desktop, or Claude Code). In Claude Cowork the work runs somewhere his browser cannot reach, so a board started there would give him a link that opens nothing. In Cowork, or if the board server cannot start: do not give a board address. Work the earlier way: the "This week" page from `scripts/week_days.py --board`, one day at a time as `week-plan.md` describes, each page published with the host's artifact tool, and say once: "The week board needs the Code tab of Claude Desktop. Here I show one page at a time."
 
-**Where the board cannot run.** The board needs a session on his own computer (the Code tab of Claude Desktop, or Claude Code). In Claude Cowork the work runs somewhere his browser cannot reach, so a board started there would give him a link that opens nothing. In Cowork, or if the board server cannot start: do not give a board address. Work the earlier way: the "This week" page from `scripts/week_days.py --board`, one day at a time as `week-plan.md` describes, each page published with the host's artifact tool, and say once: "The week board needs the Code tab of Claude Desktop. Here I show one page at a time." 
+**The board runs, but its link to Claude is not open** (`post` says so). Then nothing on the page can write by itself. For a change to a line, write the new words inside his rules and put them in with `post "<folder>" fri words "<the whole new line>" --line N`. For stories and whole posts follow "Read before picking" and `references/editorial.md`. Say once that closing and opening Claude again usually brings the link back.
+
+## The editor
+
+When he picks a story, the board opens the editor and writes that post with him. It sends Claude single questions through the plugin: no agent, no turn in this chat, no message to you. Leave that day alone: never start a writer, a critic or a page for it unless he asks here.
+
+If he asks in the chat for a change to such a post, use `post` with his words. It changes only what he named, checks the facts and scores the text again. Never write into `post.txt` or `first-comment.txt` of such a post yourself, and do not run "After an edit" for it. Approving stays his click. What he asks for holds from then on: no later rewrite takes it back. A question in his words is answered, and the text stays as it is; a wish for a picture starts the picture. Undo takes back a picture like any other step.
+
+The picture comes from the editor too, with `post "<folder>" fri picture "carousel ..."`. Only a message from the board that says "Make ... for one finished post" makes one by hand: one picture, in the format it names, following `picture-wish.txt` when that is in the post folder. Render it as `references/visuals.md` describes, look at every page, and hand it over with `board_cli.py picture "<folder>" <day> --week <monday> --post-dir posts/... --made visual-<n> --checks <how many of the eight really passed>`. The text stays as it is: no critic, no fact check and no new score.
 
 ## What reaches you
 
@@ -51,7 +61,7 @@ Before any writing, say what you are doing on the board: `python3 "<skill>/scrip
 
 The Radar digest: `board_cli.py state` names the newest one under `radar` (`file`, `where`). It may sit in a folder beside his LinkedIn folder and may be a Word file. Read a `.docx` with `python3 "<skill>/scripts/docx_text.py" "<file>"`: it prints the text with its links. Never convert or copy his digest; read it where it is.
 
-1. For a calendar request use `board_cli.py calendar "<folder>" --week this` or `--week next`. Use the requested dates, otherwise the saved selection or the enabled days. For a Week tools job use `state` with its exact Monday. Only plan dates still to come, including today.
+1. For a calendar request use `board_cli.py calendar "<folder>" --week this` or `--week next`. Use the requested dates, otherwise the saved selection or the enabled days. For a job from the older board use `state` with its exact Monday. Only plan dates still to come, including today.
 2. Read the sources exactly as `week-plan.md` section 1 says. A Radar digest older than 10 days is already flagged on the board; do not stop for it.
 3. Lay out the week first, in your head, one line a day: the theme, the funnel stage, the format and the source of each day's first idea. Check that layout before you write: all three funnel stages when there are three days or more, at most two posts of one format, no source twice, no idea whose number, list or angle he posted in the last two months, the day rules in `pillars.md`.
 4. Then write and save one day at a time, in the order of the week. No direction page, no stop between days. Three ideas for the day, each passing the four questions in `week-plan.md` section 2; the first is the one you recommend. As soon as a day's three ideas are written, put them on the board: a batch that holds only that day, written to a file in `<folder>/.linkedin-content/`, then `board_cli.py put-ideas "<folder>" <file> --date <YYYY-MM-DD>`. Use the same flag for new choices from Refresh stories. Omit it only for an in-place correction to a specific id. He reads Monday's ideas while you write Tuesday's. If a batch is refused, read the reason, fix it, run it again.
@@ -89,7 +99,7 @@ The Radar digest: `board_cli.py state` names the newest one under `radar` (`file
 
 - **Refresh stories** or **Three other ideas**: follow Read before picking. Write three new ideas for that day only, different in angle from the ones shown, and `put-ideas` a batch that holds only that day. The board keeps his pick and his own ideas, and moves the ones he did not pick to "Ideas you did not pick". No question first.
 - **Change this idea**: his words say how. Rewrite that one idea, keep its `id`, and `put-ideas` a batch with that day holding only that idea. Change only what he named.
-- **His answer to a "needs" line** is already on the board. Write it into `facts.md` under the "in session" heading with the date and his exact words when you next write for that day.
+- **His answer to a "needs" line** is already on the board. Write it into `facts.md` under the newest heading that ends in "in session" (make `## From <today's date>, in session` when there is none) with the date and his exact words when you next write for that day.
 
 ## Write my drafts
 

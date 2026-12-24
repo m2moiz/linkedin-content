@@ -2,4 +2,4 @@
 description: This week at a glance, with the next step
 ---
 
-Use the linkedin-content skill: start the week board (scripts/board_server.py start, references/board.md) and say its address in one line.
+Use the linkedin-content skill: run `board_cli.py post "<folder>" week`. Give the address it prints and one line for each day. Change nothing.

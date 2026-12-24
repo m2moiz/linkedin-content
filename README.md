@@ -1,20 +1,26 @@
 # linkedin-content
 
-Version 3.5.1.
+Version 3.6.0.
 
 Say “Prepare my LinkedIn posts for next week.” Claude uses your files, keeps your picks and prepares one recommended post per date. Open Compare whenever you want alternatives. Try “Keep the opening and shorten the ending.” Say “Another three” for different angles. You can give a reason or skip it.
 
-Open **Review post** to read the full text and first comment. **Approve** saves that version in your folder. Copy each part when you want it. **Undo approval** clears the decision. A change to the text, review or visual requires a fresh approval. Nothing gets posted.
+## Write a post with Claude
 
-A post is held if its average, topic, opening or closing ask scores below 8 out of 10, or if a claim needs checking. The page shows the score and what is missing. Press **Ask Claude to fix this**, or **Approve as it is** if you are happy with it. Your decision counts.
+Open a story and press **Pick for Friday**. The editor opens at once. Your story is on one side. On the other side are up to three short questions while Claude writes: which hook, one thing only you can say, which closing question. All of them are optional. **Finish it for me** leaves the choices to Claude. The line at the top names the step Claude is on and how long it still takes. **Stop** ends it and keeps your text.
 
-Change your mind at any time. **Stop** ends what Claude is doing and brings your text back. Picking another story keeps the first one with its finished post. **Earlier** lists every post you have written: open one, copy it, or use it on another day.
+**See where it came from.** Words with a line under them have a source. Click them and the article, your Radar or your facts open beside the post, at the exact words.
 
-For text alone, say “Prepare my LinkedIn posts for this week. Text only.” Claude uses the plan for each date when available. It writes three complete posts and checks which opening each story delivers on. You get one recommendation. Use **Compare** to read the other two or add your own idea.
+**Change it.** Click a line, then **Shorter**, **More direct**, **Tell Claude**, **Edit it myself** or **Delete**. **Undo** takes back any step. **Add an image, carousel or infographic** is beside the post: say what it should show, or leave that to Claude. It appears under the text with a button to save it.
 
-For a visual, pick a story and use **Prepare this post**. Claude checks the draft and the visual together.
+**Approve it.** You see the score and what would raise it. Press **Let Claude improve it**, or **Approve** if you are happy with it. Your decision counts. Approving saves that version in your folder. **Copy the text**, then paste it into LinkedIn. Nothing gets posted. A later change asks for your approval again.
 
-Saved weeks still open. Earlier one-line ideas can be expanded without a pick. **Week tools & archive** keeps the original planning and batch controls.
+**Your own words.** **My own idea** takes a few notes or a whole post. Claude writes the post from your notes, or only checks your post and leaves every word as it is.
+
+Change your mind at any time. Another story can take the day, and the first one keeps its text. **Earlier** lists every post you have written: open one, copy it, or use it on another day.
+
+For text alone, say “Prepare my LinkedIn posts for this week. Text only.” Claude uses the plan for each date when available. It writes three complete posts and checks which opening each story delivers on. You get one recommendation. Use **Compare** to read the other two.
+
+Saved weeks still open. Earlier one-line ideas can be expanded without a pick.
 
 ## Start it
 
@@ -30,6 +36,10 @@ What you do on the board reaches Claude by itself: plan the week, more ideas for
 ## It never opens LinkedIn
 
 It never posts, comments, reads or opens LinkedIn. Any tool call that names `linkedin.com` or `lnkd.in` is refused before it runs, and you post yourself. Your Radar digest in `radar/` is the only LinkedIn data it reads.
+
+## The source pages
+
+To show you a source, the board opens the articles your story links to, three at most, from your computer, the way a browser would. It keeps their text in your LinkedIn folder, so a source is still there when its page has gone. It opens no other page and sends nothing from your files.
 
 ## Other commands
 

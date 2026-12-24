@@ -2,4 +2,4 @@
 description: Plan the requested dates from the latest Radar
 ---
 
-Use linkedin-content and references/board.md. Open the current week. Plan only the dates requested below. With no dates use the remaining posting days including Sunday. Follow Read before picking for three sourced stories per day. Keep each batch on its correct storage week. $ARGUMENTS
+Use the linkedin-content skill: three stories for each date named below with `board_cli.py post "<folder>" <days> stories`. With no dates named use `week`, and `"next week"` when nothing of this week is left. Pick nothing for him. Give the link and one line. $ARGUMENTS

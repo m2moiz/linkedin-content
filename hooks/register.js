@@ -3,14 +3,15 @@
 // and starts one turn for each. It never opens LinkedIn.
 // Events come from GET /events on the board server: {id, kind, day, idea_id, text, week}.
 
-const VERSION = '3.5.1'
+const VERSION = '3.6.0'
 const SERVER_SCRIPT = ['skills', 'linkedin-content', 'scripts', 'board_server.py']
 const LOG_FILE = ['.linkedin-content', 'bridge.log']
 const LOG_LINES = 199 // the file stays under 200 lines
 const MISSES_BEFORE_DOWN = 5
 const NEVER_LINKEDIN = 'The LinkedIn tool never opens LinkedIn.'
 // Where the published version number is read, once a day. The request carries nothing of his: no folder, no
-// text, no name. It is the one address outside this computer the plugin itself calls (see "network" in plugin.json).
+// text, no name. It is the one address outside this computer this file calls (see "network" in plugin.json). The
+// board server also opens the web page a story names as its source, so he can read it beside his text.
 const PUBLISHED = 'https://raw.githubusercontent.com/m2moiz/linkedin-content/release/.claude-plugin/plugin.json'
 const DAY_MS = 24 * 60 * 60 * 1000
 let latest = '' // a published version newer than this one, once seen
@@ -292,6 +293,15 @@ function whereLine() {
 // How a finished draft is changed and checked again, for a note on a page and for "Ask Claude to fix this".
 const EDIT_STEPS = 'For a requested edit, use the page folder. Update the post and comment together. Keep the chosen visual unless the author changes it. First apply the consistency check in references/board.md under "After an edit". Start the independent fact checker and critic together on the saved revision and actual visual. Give both reviewers the current request as private editorial context, including any exact wording he supplied. Separate preferences from facts. A comment grants no permission to disclose a client or present an illustration as real. Wait for both. Remove unsupported claims, keep illustrations conditional and follow the author’s exact wording. Rebuild BOTH refining and ready pages from the latest text with pick_page.py before finishing the job. Set ready only if the independent critique passes every gate and the average is at least 8. If the post falls short, fix the weakest point once, then recheck with both reviewers. For a weak opening, first read or reader value, change the angle within the chosen story as described in “When an opening falls short”. Read the latest critique before the edit. Preserve any exact words he asked to keep. Never reuse a rejected opening just because the format was selected. If it still falls short, use draft_ready with a reason under 200 characters. Never ask him to request a redraw.'
 
+// The picture of a post whose words are finished. One picture, no page to choose from, and nothing is checked again.
+const DRAW = 'Make <kind> for one finished post for the LinkedIn week board: <day>, week of <week>, folder <dir>. He read and finished the text and he is waiting for the picture, so go straight to it. ' +
+  'Keep every word of post.txt and first-comment.txt. Start no critic, no fact checker and no other agent, do not score the text and do not build a page yourself. ' +
+  '1. Read "A cheat sheet carries content", "Layouts", "Title", "Spec" and "The eight checks" in references/visuals.md in the skill folder. In his LinkedIn folder read brand.md, guidance/visuals.md if it is there, and his own skill for this format (skills/carousel or skills/infographic) if he has one. Without a footer line in brand.md, use his name and company. If picture-wish.txt is in the post folder, it is what he wants the picture to show: follow it. ' +
+  '2. Write one visual-<n>.json in the post folder with the next free number, from facts that stand in post.txt only. Make one, not three, and no visual assets page. ' +
+  '3. Render it with scripts/render.py into the folder visual-<n>. Look at every page as an image and go through the eight checks in references/visuals.md. Repair what fails and render again, twice at most. ' +
+  '4. Hand it over with one command, which builds the page and ends this job: board_cli.py picture "<his folder>" <day> --week <week> --post-dir <dir> --made visual-<n> --checks 8. If it refuses, do what it says. ' +
+  'If no picture can be made, change nothing and end with one short sentence that says why. Use English.'
+
 // One fixed instruction for each kind of board action. An unknown kind gives null.
 function promptFor(ev) {
   const week = plainName(ev.week) || 'this week'
@@ -314,7 +324,10 @@ function promptFor(ev) {
     ask = 'Use the linkedin-content skill: he sent a note from one of the post pages' + (page ? ' (' + page + ')' : '') + '. Treat his words below as his answer or comment on that page and carry on with that post, as references/board.md describes. Report progress with board_cli.py set-status. ' + EDIT_STEPS + (day && week ? ' Use set-status for ' + day + ' with --week ' + week + ' and --post-dir for this post.' : '')
   }
   else if (ev.kind === 'fix_post') {
+    const isVisual = ev.text === 'visual'
     const dir = /^posts\/[\w.-]{1,120}$/.test(ev.review_dir || '') && !ev.review_dir.includes('..') ? ev.review_dir : 'of that day'
+    const kind = { carousel: 'a carousel of 6 to 10 pages', infographic: 'an infographic, one picture' }[ev.format] || 'one image'
+    if (isVisual) return DRAW.replace('<kind>', kind).replaceAll('<day>', day).replaceAll('<week>', week).replaceAll('<dir>', dir) + whereLine()
     ask = 'Use the linkedin-content skill: he pressed "' + (ev.text === 'check' ? 'Check this version' : 'Ask Claude to fix this') + '" on the week board for the post for ' + day + ' of the week of ' + week + ', in the folder ' + dir + '. ' +
       (ev.text === 'check'
         ? 'Keep his words exactly as they stand and have them checked: run the independent critic and the fact checker on the saved text. Change a line only when the fact checker finds it untrue, and then only that line.'
@@ -655,6 +668,81 @@ async function submitPrompt($, text, jobId, tries = 0) {
   await tell($, 'submit', reason.slice(0, 200))
 }
 
+// ----- Single questions to Claude, for the post he is writing in the editor.
+// The board decides what to ask and when. This part only carries: it takes the open questions, streams each answer
+// back while it is being written, and stops a call the board no longer needs. No tools, no files, no history.
+const ASK_WAIT = 8 // seconds one request waits at the board for the next question
+const calling = new Map() // question id -> the AbortController of its call
+let isAsking = false
+
+async function answerBoard($, body) {
+  if (!info) return { ok: false }
+  try {
+    const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/ask?t=' + encodeURIComponent(info.token),
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    return JSON.parse(answer.text)
+  } catch (e) {
+    return { ok: false }
+  }
+}
+
+async function askClaude($, q, model) {
+  const stop = calling.get(q.id) || new AbortController()
+  calling.set(q.id, stop)
+  const request = { model, system: q.system.map((text) => ({ text, cache: true })), prompt: q.prompt, maxTokens: q.maxTokens, effort: q.effort, timeoutMs: 90000 }
+  if (q.schema) request.schema = q.schema
+  let text = ''
+  let sentAt = 0
+  let isSending = false
+  let reply
+  try {
+    const pieces = $.model.stream(request, { signal: stop.signal })
+    for await (const piece of pieces) {
+      text += piece.text
+      if (q.schema || isSending || Date.now() - sentAt < 180) continue
+      sentAt = Date.now()
+      isSending = true
+      answerBoard($, { id: q.id, state: 'partial', text }).then((said) => { isSending = false; if (said.stop) stop.abort() })
+    }
+    reply = await pieces.result
+  } catch (e) {
+    if (e instanceof TypeError || /not a function|is not available|unknown noun|undefined/i.test(String(e))) {
+      calling.delete(q.id) // an older Claude Code has no such call: the board hands the post to the writer agent instead
+      await answerBoard($, { id: q.id, state: 'unsupported', why: String(e).slice(0, 160) })
+      return
+    }
+    // A model this account or organization does not allow rejects the call. The faster one is allowed nearly everywhere.
+    if (model !== 'sonnet' && !stop.signal.aborted) return askClaude($, q, 'sonnet')
+    reply = { isAnswered: false, reason: String((e && e.message) || e) }
+  }
+  calling.delete(q.id)
+  if (stop.signal.aborted) return
+  if (reply.isAnswered) await answerBoard($, { id: q.id, state: 'done', text: reply.text, usage: reply.usage })
+  else await answerBoard($, { id: q.id, state: 'failed', status: reply.status, why: reply.reason === 'api-error' ? String(reply.error || '').slice(0, 160) : reply.reason === 'aborted' ? 'Claude took too long to answer.' : 'Claude did not answer.' })
+}
+
+// Runs beside poll(), which starts it again when it has ended. One request is open at the board at all times, so a
+// question he raises with a click reaches Claude at once.
+async function askLoop($) {
+  if (isAsking || !info) return
+  isAsking = true
+  try {
+    while (info) {
+      const answer = await $.http.fetch('http://127.0.0.1:' + info.port + '/asks?wait=' + ASK_WAIT + '&running=' + [...calling.keys()].join(',') + '&t=' + encodeURIComponent(info.token),
+        { timeoutMs: (ASK_WAIT + 6) * 1000 })
+      if (!answer.ok) return
+      const open = JSON.parse(answer.text)
+      if (!open || !Array.isArray(open.asks)) return
+      for (const id of open.stop || []) if (calling.has(id)) { calling.get(id).abort(); calling.delete(id) }
+      for (const q of open.asks) askClaude($, q, q.model) // not awaited: several run side by side
+    }
+  } catch (e) {
+    // the board is not answering: poll() notices, says so and starts this again
+  } finally {
+    isAsking = false
+  }
+}
+
 // The count of picked posts for the line above the prompt. A board that cannot say it leaves the count as it was.
 async function readPicked($) {
   try {
@@ -720,6 +808,7 @@ async function poll($) {
     if (events.length > 0) await saveCursor($)
     await endStopped($)
     await pump($)
+    askLoop($) // not awaited: it waits at the board on its own
     if (polls % 5 === 4 && side.size) await sweep($)
     if (polls++ % 3 === 0) await readPicked($)
   } catch (e) {

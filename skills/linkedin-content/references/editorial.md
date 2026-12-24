@@ -1,13 +1,15 @@
-# Prepare my posts
+# Prepare my posts by hand
+
+With the week board open this is one command: `board_cli.py post "<folder>" week prepare`. Use what follows only where the board cannot write by itself.
 
 An explicit request to prepare posts authorizes drafting. Keep all editorial work private. Give the author one recommended finished post per date with access to the other stories through Compare. Stop at review. Never post, send or schedule.
 
 ## Select the dates
 
 1. Use the calendar from scripts/board_cli.py. Keep requested dates, formats and source restrictions. Opening, reading, comparing or planning alone never selects a post.
-2. For an empty date, run begin as described in SKILL.md, then the private steps below. A new text-only request follows Fresh text through finish. Leave that day empty until finish attaches all three choices and selects the reviewed one. For a visual request or saved visual format, use Read before picking in references/board.md after the premise review. Once the cards exist, run recommend and carry the selected story through the visual and page checks. Never invent a text-only request.
-3. For an existing set of cards or a pick, call `board_cli.py recommend "<folder>" --date YYYY-MM-DD`. It returns the storage week, day and selected idea. Use that week on every subsequent command. Keep the existing choice, edits and notes. Skip posted, finished and active work. A requested change to an existing post follows Small edits below or After an edit in references/board.md. Never start a second post on that date.
-4. Use the same writer and independent checks as Prepare this post. Keep the dated alternatives available. On a host that cannot start helpers inside a writer, run the private steps from the parent session, with fresh contexts for the reader, critic and fact checker. A missing independent check leaves the post in review. Do not have a writer label its own review independent.
+2. For an empty date, run `python3 "<skill>/scripts/editor_flow.py" begin "<folder>" --date YYYY-MM-DD --request "<his exact words>"`, with --text when he asks for text or his saved format for that date is plain text. Then follow the step it returns and the private steps below. A new text-only request follows Fresh text through finish. Leave that day empty until finish attaches all three choices and selects the reviewed one. For a visual request or saved visual format, use Read before picking in references/board.md after the premise review. Once the cards exist, run recommend and carry the selected story through the visual and page checks. Never invent a text-only request.
+3. For an existing set of cards or a pick, call `board_cli.py recommend "<folder>" --date YYYY-MM-DD`. It returns the storage week, day and selected idea. Use that week on every subsequent command. Keep the existing choice, edits and notes. Skip posted, finished and active work. A requested change to an existing post follows Small edits below or After an edit in references/board.md. Start another post on that date only when he asks for one; the first stays under Saved stories.
+4. Use the same writer and independent checks as for a single post. Keep the dated alternatives available. On a host that cannot start helpers inside a writer, run the private steps from the parent session, with fresh contexts for the reader, critic and fact checker. A missing independent check leaves the post in review. Do not have a writer label its own review independent.
 
 ## Fresh text
 

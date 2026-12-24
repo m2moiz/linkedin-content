@@ -6,7 +6,7 @@
   var find = function (s) { var m = /[?&]t=([^&#]+)/.exec(s || ''); return m ? m[1] : ''; };
   var T = find(me && me.src) || find(location.search);
   var page = (me && me.getAttribute('data-page')) || decodeURIComponent(location.pathname.replace(/^\/page\//, ''));
-  var home = '/?tools=1&t=' + T;
+  var home = '/?t=' + T;
 
   var send = function (text) {
     return fetch('/say?t=' + T, {

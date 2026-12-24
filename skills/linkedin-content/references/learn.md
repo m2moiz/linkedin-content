@@ -43,7 +43,7 @@ When he gives a post's numbers (the after-posting form, a screenshot, or typed),
    - new rule, with the two journal lines (or the one "always/never") it comes from;
    - stronger rule: an existing `R` line plus the new evidence;
    - retire a rule: an existing `R` line he has now contradicted, shown with both quotes;
-   - new fact for `facts.md`, with the quote and date as its source, under its "in session" section (the `## From …, in session` heading);
+   - new fact for `facts.md`, with the quote and date as its source, under its "in session" section (the newest `## From …, in session` heading; make one with today's date when there is none);
    - new gotcha for `gotchas.md`: his words, a bad and a good example from this session.
 4. One remark changes one post, not the rules. A rule needs two signals, or his explicit always or never. Say when a signal is still single: "noted once; not a rule yet".
 5. Show him the proposals in the chat as a numbered list, each in two lines: the rule or fact as it would be written, and the quotes it comes from. Then one line for what was noted once and is not a proposal yet. Nothing else. Stop.

@@ -1,6 +1,6 @@
 # Onboarding: what only he can give
 
-"Set me up", "what do you still need from me", or the first time he asks for anything in a folder where `ready` is false. Target: under 15 minutes of his time, one question at a time, every one skippable.
+"Set me up" or "what do you still need from me". It never comes before something else he asked for: do that first, and offer this in one line when `ready` is false. Target: under 15 minutes of his time, one question at a time, every one skippable.
 
 ## 0. The folders, first
 
@@ -52,11 +52,11 @@ Unconfirmed facts go one row at a time: the claim, where it appeared, and the qu
 
 ## 4. Close
 
-Run the script again, write the page again under a new name (`setup-2.html`), and say in two lines what is now on file and what is left. If `ready` is true: "You are set up. Say plan next week when you want the week." If a needed item is still missing, say which, and that planning will work but the posts will lack it.
+Run the script again, write the page again under a new name (`setup-2.html`), and say in two lines what is now on file and what is left. If `ready` is true: "You are set up. Say prepare my posts when you want the week." If a needed item is still missing, say which, and that planning will work but the posts will lack it.
 
 ## The Sunday plan
 
-There is no plan made while he is away: the week board writes only while his computer is on and Claude is open. Say it once if he asks: "Open Claude on Sunday, press Plan my week, and the week is on your board a few minutes later."
+There is no plan made while he is away: the week board writes only while his computer is on and Claude is open. Say it once if he asks: "Open Claude on Sunday and press Get the stories. The week is on your board in about a minute."
 
 ## When a post needs a skipped item
 

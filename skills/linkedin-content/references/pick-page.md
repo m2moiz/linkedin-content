@@ -35,7 +35,7 @@ Every page has the same frame and fits one window: nothing scrolls on a desktop 
 
 ## This week and the answer pages
 
-- **This week** (`board`): run `week_days.py --board --folder <folder>` and use its `days`, `next` and `actions` as they are (it offers "carry on" for a later week already planned, never a fresh plan of it). It opens every session that starts without a request.
+- **This week** (`board`): run `week_days.py --board --folder <folder>` and use its `days`, `next` and `actions` as they are (it offers "carry on" for a later week already planned, never a fresh plan of it). Only for a session without the week board.
 - **Answer pages** (`form`): `fields`, each `{"key","label","question","kind"}` with kind `text`, `long` (a box he can dictate into), `choice` (with `choices`) or `done`; `prefix` heads the message, `send` names the button, `later` is the phrase for not now. One "Send" sends every filled field in one message; an empty field is skipped. Used for setup (`show_progress`), the week's story questions, what to keep (one `choice` field per proposal: Yes, No), and his numbers after posting.
 - **Buttons send themselves**: where the page can Send to Claude, "Choose N", "Use hook B", every phrase button and every form's Send post the answer straight to the chat; "Change" on a direction row opens the comment box on that row. Where it cannot, they copy, as before.
 - **Sources on direction rows**: `table.links`, one list of `[label, url]` per row.
